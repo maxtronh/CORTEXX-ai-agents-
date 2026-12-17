@@ -1,3 +1,9 @@
+from pathlib import Path
+import sys
+
+# Ensure the repository root is importable when pytest is invoked via its console script.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from fastapi.testclient import TestClient
 
 from app import app
