@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 
 from cortexx_core.data import clean_dataframe, descriptive_analytics, profile_dataframe, read_table, safe_filename
 from cortexx_core.reports import build_quality_bundle
+from cortexx_core.sqlite_store import create_sqlite_database
 from cortexx_core.workspaces import load_active_dataframe, load_source_dataframe, workspace_directory
 
 APP_VERSION = "0.1.0"
@@ -97,12 +98,10 @@ def clean(sid: str):
 
 @app.post("/api/workspaces/{sid}/database")
 def database(sid: str):
-    d=get_dir(sid); p=d/"cleaned.csv"
-    df=pd.read_csv(p,low_memory=False) if p.exists() else load_df(sid)
-    with sqlite3.connect(d/"workspace.sqlite") as conn:
-        df.to_sql("dataset",conn,if_exists="replace",index=False)
-        count=conn.execute('SELECT COUNT(*) FROM "dataset"').fetchone()[0]
-    return {"database":"workspace.sqlite","table":"dataset","rows_loaded":count,"engine":"SQLite"}
+    directory = get_dir(sid)
+    dataframe = load_active_dataframe(WORKDIR, sid, SESSIONS)
+    return create_sqlite_database(directory, dataframe)
+
 
 @app.get("/api/workspaces/{sid}/analytics")
 def analytics(sid: str):
