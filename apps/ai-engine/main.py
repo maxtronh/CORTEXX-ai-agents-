@@ -5,6 +5,9 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from workflows import run_data_quality_workflow
 
 APP_VERSION = "0.2.0"
 LEGACY_API_URL = os.getenv("LEGACY_API_URL", "http://localhost:8000").rstrip("/")
@@ -21,6 +24,19 @@ app.add_middleware(
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "service": "ai-data-plane", "version": APP_VERSION}
+
+class DataQualityRequest(BaseModel):
+    records: list[dict[str, Any]] = Field(min_length=1, max_length=10_000)
+    source_name: str = Field(default="inline.json", max_length=200)
+
+
+@app.post("/workflows/data-quality/run")
+async def execute_data_quality_workflow(payload: DataQualityRequest) -> dict[str, Any]:
+    try:
+        return run_data_quality_workflow(payload.records, payload.source_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
 
 @app.get("/api/agents")
 async def list_agents() -> dict[str, Any]:
