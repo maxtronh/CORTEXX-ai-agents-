@@ -1,0 +1,46 @@
+# Stack Migration Plan
+
+## Target boundaries
+- React/Vite: browser client.
+- NestJS: control plane (API boundary, identity/RBAC, agent catalog, job lifecycle, realtime notifications).
+- FastAPI: AI/data plane (ingestion, parsing, cleaning, analytics, exports, workflow/model execution).
+- LangGraph: top-level stateful workflow, checkpoints, retries and human approval.
+- CrewAI: bounded specialist-team execution invoked by LangGraph nodes; not a competing scheduler.
+- Ollama: optional local model provider. Deterministic operations never require an LLM.
+- PostgreSQL: operational source of truth.
+- MongoDB: flexible extracted document/context payloads.
+- Redis: ephemeral cache, queue and coordination only.
+
+## Phase gates
+### Phase 0 — Audit (complete)
+Confirmed root `app.py` is the current FastAPI MVP. Captured current upload, profile, clean, SQLite, analytics, download and 20-agent registry behavior. Existing Render start command uses `app:app`, matching the root module; no deployment changes in this phase.
+
+### Phase 1 — Frontend and service boundaries (in progress)
+Add React/Vite, NestJS control-plane endpoints, FastAPI compatibility facade, agent registry, Docker Compose and CI. Keep root MVP untouched.
+Acceptance: frontend build, gateway compile, FastAPI import/compile, Compose validation and legacy regression tests.
+
+### Phase 2 — Extract legacy capabilities
+Move upload, profiling, cleaning, SQLite, analytics and ZIP packaging into tested FastAPI modules. Preserve routes and response contracts. Keep compatibility adapter until parity tests pass.
+
+### Phase 3 — Persistence
+Add versioned PostgreSQL migrations for users, projects, jobs, workflow metadata and audit events. Add MongoDB repositories only for document/context payloads and Redis queue/cache adapters. Define ownership/idempotency before dual writes.
+
+### Phase 4 — Agent orchestration
+Add LangGraph graphs and checkpointing. Invoke CrewAI from bounded graph nodes. Add optional Ollama provider with timeout, concurrency and resource limits. Require deterministic fallback and human approval for consequential actions.
+
+### Phase 5 — Verification
+Run API contract, data parity, retry/recovery, load and resource tests. Measure p50/p95 latency, throughput, memory and queue wait time.
+
+### Phase 6 — Staged deployment
+Deploy web, gateway, AI/data plane and persistent databases separately. The full topology is not a single free Render service.
+
+## Data ownership
+| Store | Authoritative data |
+|---|---|
+| PostgreSQL | users, projects, jobs, workflow metadata, audit events |
+| MongoDB | extracted document structures and flexible context |
+| Redis | cache, locks and ephemeral queue state |
+| Artifact storage | source/generated files; object storage required for durable production artifacts |
+
+## Security
+Use service-to-service auth, workspace authorization, upload limits, generated storage names, path confinement, parameterized DB access, bounded concurrency, timeouts and secret management. Never execute uploaded SQL/macros/scripts or log credentials/document contents.
