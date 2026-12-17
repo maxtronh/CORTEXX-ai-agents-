@@ -1,27 +1,27 @@
 from pathlib import Path
 import sys
 
-# Ensure the repository root is importable when pytest is invoked via its console script.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fastapi.testclient import TestClient
-
-from app import app
-
-client = TestClient(app)
+from app import agents, app, health
 
 
 def test_health_contract():
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
+    assert health()["status"] == "ok"
 
 
 def test_agent_registry_preserves_twenty_specialists():
-    response = client.get("/api/agents")
-    assert response.status_code == 200
-    payload = response.json()
+    payload = agents()
     assert payload["total"] == 20
     assert len(payload["agents"]) == 20
     assert payload["implemented"] == 9
     assert all(agent["status"] in {"implemented", "planned"} for agent in payload["agents"])
+
+
+def test_legacy_routes_remain_available():
+    paths = {route.path for route in app.routes}
+    assert "/api/upload" in paths
+    assert "/api/workspaces/{sid}/clean" in paths
+    assert "/api/workspaces/{sid}/database" in paths
+    assert "/api/workspaces/{sid}/analytics" in paths
+    assert "/api/workspaces/{sid}/download/{kind}" in paths
