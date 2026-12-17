@@ -55,15 +55,28 @@ def _profile(state: DataQualityState) -> dict[str, Any]:
     }
 
 
+def _normalized_unique_columns(columns: list[Any]) -> list[str]:
+    """Normalize labels without silently discarding colliding source columns."""
+    used: set[str] = set()
+    normalized: list[str] = []
+    for index, name in enumerate(columns):
+        base = re.sub(r"\\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
+        candidate = base
+        suffix = 2
+        while candidate in used:
+            candidate = f"{base}_{suffix}"
+            suffix += 1
+        used.add(candidate)
+        normalized.append(candidate)
+    return normalized
+
+
 def _clean(state: DataQualityState) -> dict[str, Any]:
     frame = state["dataframe"].copy()
-    frame.columns = [
-        re.sub(r"\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
-        for index, name in enumerate(frame.columns)
-    ]
-    frame = frame.loc[:, ~frame.columns.duplicated()].drop_duplicates()
+    frame.columns = _normalized_unique_columns(list(frame.columns))
+    frame = frame.drop_duplicates()
     for column in frame.select_dtypes(include=["object"]).columns:
-        frame[column] = frame[column].replace(r"^\s*$", pd.NA, regex=True)
+        frame[column] = frame[column].replace(r"^\\s*$", pd.NA, regex=True)
     records = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
     return {
         "dataframe": frame,
