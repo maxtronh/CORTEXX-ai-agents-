@@ -19,8 +19,15 @@ Confirmed root `app.py` is the current FastAPI MVP. Captured current upload, pro
 Add React/Vite, NestJS control-plane endpoints, FastAPI compatibility facade, agent registry, Docker Compose and CI. Keep root MVP untouched.
 Acceptance: frontend build, gateway compile, FastAPI import/compile, Compose validation and legacy regression tests.
 
-### Phase 2 — Extract legacy capabilities
-Move upload, profiling, cleaning, SQLite, analytics and ZIP packaging into tested FastAPI modules. Preserve routes and response contracts. Keep compatibility adapter until parity tests pass.
+### Phase 2 — Extract legacy capabilities (implementation in progress)
+The first extraction is now committed under `cortexx_core/`:
+- `data.py`: CSV/XLSX parsing, safe filenames, profiling, deterministic cleaning and descriptive analytics.
+- `workspaces.py`: validated workspace path resolution and source/active dataframe loading.
+- `reports.py`: provenance-aware ZIP bundle construction.
+- Root `app.py` remains the HTTP compatibility layer and delegates those operations to the extracted services.
+- Existing endpoint paths and response payload shapes are retained; tests cover legacy route contracts, cleaning parity, analytics and workspace-ID validation.
+
+Remaining in this phase: move SQLite persistence behind a repository interface, add upload/clean/download integration tests, verify the complete CI run and run a local Docker Compose smoke test.
 
 ### Phase 3 — Persistence
 Add versioned PostgreSQL migrations for users, projects, jobs, workflow metadata and audit events. Add MongoDB repositories only for document/context payloads and Redis queue/cache adapters. Define ownership/idempotency before dual writes.
