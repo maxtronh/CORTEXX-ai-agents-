@@ -22,10 +22,14 @@ def _validate(state: DataQualityState) -> dict[str, Any]:
     records = state.get("records")
     if not isinstance(records, list) or not records:
         raise ValueError("records must contain at least one row")
-    if any(not isinstance(row, dict) for row in records):
-        raise ValueError("each record must be a JSON object")
+    if any(not isinstance(row, dict) or not row for row in records):
+        raise ValueError("each record must be a non-empty JSON object")
     if len(records) > 10_000:
         raise ValueError("maximum 10000 records per synchronous workflow")
+    if max(len(row) for row in records) > 250:
+        raise ValueError("maximum 250 fields per record")
+    if any(isinstance(value, (dict, list)) for row in records for value in row.values()):
+        raise ValueError("nested JSON objects and arrays must be flattened before tabular analysis")
     return {"invoked_agents": ["A04"]}
 
 
