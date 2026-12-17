@@ -29,8 +29,16 @@ The first extraction is now committed under `cortexx_core/`:
 
 Remaining in this phase: move SQLite persistence behind a repository interface, add upload/clean/download integration tests, verify the complete CI run and run a local Docker Compose smoke test.
 
-### Phase 3 — Persistence
-Add versioned PostgreSQL migrations for users, projects, jobs, workflow metadata and audit events. Add MongoDB repositories only for document/context payloads and Redis queue/cache adapters. Define ownership/idempotency before dual writes.
+### Phase 3 — Persistence (foundation implemented; integration pending)
+- SQLAlchemy async models and ownership-scoped repositories for projects/jobs/workspaces/workflow runs/audit events.
+- Alembic baseline migration creates the operational schema.
+- MongoDB repository stores extracted structures/context only; source-file bytes remain outside MongoDB.
+- Redis adapter provides TTL cache and Streams enqueue operations. PostgreSQL remains the durable job ledger.
+- SQLite+aiosqlite is retained as a lightweight test/development backend.
+- Compose injects local database endpoints into the AI/data-plane container and waits for healthy dependencies.
+- CI tests repository ownership and idempotency using in-memory SQLite.
+
+Remaining: run CI, validate migration against PostgreSQL and MongoDB/Redis containers, implement authenticated API wiring and outbox/recovery semantics. These adapters are not yet used by the live legacy routes; no production database is connected and no data has been migrated.
 
 ### Phase 4 — Agent orchestration
 Add LangGraph graphs and checkpointing. Invoke CrewAI from bounded graph nodes. Add optional Ollama provider with timeout, concurrency and resource limits. Require deterministic fallback and human approval for consequential actions.
