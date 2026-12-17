@@ -9,3 +9,4 @@ aiosqlite>=0.20,<1
 alembic>=1.14,<2
 pymongo>=4.11,<5
 redis>=5,<7
+langgraph>=0.2,<2
