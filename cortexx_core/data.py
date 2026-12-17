@@ -56,12 +56,12 @@ def profile_dataframe(df: pd.DataFrame) -> dict[str, Any]:
 def clean_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     cleaned = df.copy()
     cleaned.columns = [
-        re.sub(r"\\s+", "_", str(column).strip()).lower() or f"column_{index + 1}"
+        re.sub(r"\s+", "_", str(column).strip()).lower() or f"column_{index + 1}"
         for index, column in enumerate(cleaned.columns)
     ]
     cleaned = cleaned.loc[:, ~cleaned.columns.duplicated()].drop_duplicates()
     for column in cleaned.select_dtypes(include=["object"]).columns:
-        cleaned[column] = cleaned[column].replace(r"^\\s*$", pd.NA, regex=True)
+        cleaned[column] = cleaned[column].replace(r"^\s*$", pd.NA, regex=True)
     actions = [
         "Normalized column names",
         "Removed duplicate column names (kept first)",
