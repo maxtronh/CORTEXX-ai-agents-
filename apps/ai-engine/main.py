@@ -3,12 +3,20 @@ import os
 from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
 APP_VERSION = "0.2.0"
 LEGACY_API_URL = os.getenv("LEGACY_API_URL", "http://localhost:8000").rstrip("/")
 app = FastAPI(title="CORTEXX AI & Data Plane", version=APP_VERSION,
               description="AI/data service boundary with legacy MVP compatibility routing.")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in os.getenv("WEB_ORIGINS", "http://localhost:5173").split(",") if origin.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 @app.get("/health")
 async def health() -> dict[str, str]:
