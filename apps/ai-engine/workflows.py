@@ -54,12 +54,12 @@ def _profile(state: DataQualityState) -> dict[str, Any]:
 def _clean(state: DataQualityState) -> dict[str, Any]:
     frame = state["dataframe"].copy()
     frame.columns = [
-        re.sub(r"\\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
+        re.sub(r"\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
         for index, name in enumerate(frame.columns)
     ]
     frame = frame.loc[:, ~frame.columns.duplicated()].drop_duplicates()
     for column in frame.select_dtypes(include=["object"]).columns:
-        frame[column] = frame[column].replace(r"^\\s*$", pd.NA, regex=True)
+        frame[column] = frame[column].replace(r"^\s*$", pd.NA, regex=True)
     records = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
     return {
         "dataframe": frame,
