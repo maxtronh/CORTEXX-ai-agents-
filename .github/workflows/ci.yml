@@ -45,3 +45,12 @@ jobs:
           node-version: "22"
       - run: npm install
       - run: npm run build
+
+  compose-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+      - name: Build application images
+        run: docker compose build
