@@ -1,31 +1,37 @@
 # CORTEXX AI Workforce
 
-A modular, privacy-conscious data operations workspace with a real file-to-insight workflow. The first release focuses on CSV/XLSX ingestion, profiling, deterministic cleaning, SQLite storage, analytics, and downloadable deliverables. The 20-agent registry distinguishes implemented capabilities from planned agents; it does not imply every specialist is production-ready.
+A modular data-operations and multi-agent workspace. This repository is being migrated incrementally from the original FastAPI MVP to a high-performance split architecture.
 
-## MVP capabilities
-- Upload CSV/XLSX, inspect schema and quality metrics
-- Preview deterministic cleaning suggestions and export cleaned CSV
-- Load tabular data into a session SQLite database
-- Generate descriptive analytics and a downloadable ZIP bundle
-- FastAPI API and browser dashboard
+## Selected stack
+- Web: React + TypeScript + Vite
+- Control plane: Node.js + NestJS
+- AI/data plane: Python + FastAPI
+- Orchestration: LangGraph (workflow state) + CrewAI (bounded specialist execution)
+- Model runtime: Ollama (optional local inference)
+- Storage: PostgreSQL (operational source of truth), MongoDB (document/context records), Redis (cache/queue)
+- Local infrastructure: Docker Compose
 
-## Run locally
-Python 3.11+
+## Compatibility
+The original root `app.py` MVP remains in place during migration. Existing CSV/XLSX upload, profiling, deterministic cleaning, SQLite export, descriptive analytics and ZIP bundle endpoints are not removed. Migration is additive; no destructive database migration is performed. The separate `CORTEXX-TRANSFORMER-1` repository is out of scope.
 
+## Run legacy MVP
+Python 3.11+:
 ```bash
 python -m venv .venv
 # Windows: .venv\\Scripts\\activate
 source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload
+uvicorn app:app --reload
 ```
 Open http://127.0.0.1:8000.
 
-## Deployment notes
-Render free instances have ephemeral storage and may sleep. Uploaded data and generated artifacts are temporary and are not durable across restarts. No paid API or hosted database is required.
+## Migration status
+- Phase 0: repository and legacy MVP audit — complete.
+- Phase 1: frontend and service boundaries — in progress.
+- Phase 2: extract legacy data operations into FastAPI modules — pending.
+- Phase 3: PostgreSQL/MongoDB/Redis adapters — pending.
+- Phase 4: LangGraph/CrewAI/Ollama adapters — pending.
+- Phase 5: regression, load and resilience testing — pending.
+- Phase 6: staged deployment — pending.
 
-## Security
-Uploaded content is treated as data, not executable code. SQL files/macros/scripts are not executed. External database connectivity and arbitrary SQL execution are intentionally not part of this MVP.
-
-## Status
-MVP implementation in progress. See `/api/agents` for capability status.
+See `docs/architecture/STACK_MIGRATION.md`. Do not treat planned agents as implemented. Render free instances have resource and ephemeral-storage limits; the complete distributed topology needs separately provisioned services.
