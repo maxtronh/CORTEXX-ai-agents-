@@ -27,11 +27,20 @@ Open http://127.0.0.1:8000.
 
 ## Migration status
 - Phase 0: repository and legacy MVP audit — complete.
-- Phase 1: frontend and service boundaries — in progress.
-- Phase 2: extract legacy data operations into FastAPI modules — pending.
-- Phase 3: PostgreSQL/MongoDB/Redis adapters — pending.
-- Phase 4: LangGraph/CrewAI/Ollama adapters — pending.
-- Phase 5: regression, load and resilience testing — pending.
+- Phase 1: React/Vite frontend, NestJS control plane and FastAPI compatibility facade — implemented; CI build checks pass.
+- Phase 2: shared data operations and legacy route extraction — implemented; regression tests in CI.
+- Phase 3: SQLAlchemy/Alembic operational schema, MongoDB extracted-document repository and Redis cache/queue adapters — foundation implemented; real-service integration and API wiring pending.
+- Phase 4: LangGraph deterministic data-quality workflow — initial slice implemented; CrewAI specialist runtime and optional Ollama inference pending.
+- Phase 5: Docker Compose smoke, real database integration, regression, load and resilience testing — pending.
 - Phase 6: staged deployment — pending.
+
+### Run the LangGraph workflow API
+The AI/data plane exposes a synchronous JSON-record workflow for bounded inputs (up to 10,000 rows):
+```bash
+curl -X POST http://localhost:8001/workflows/data-quality/run \
+  -H "Content-Type: application/json" \
+  -d '{"source_name":"orders.json","records":[{"Order ID":1,"Amount":10},{"Order ID":2,"Amount":null}]}'
+```
+The response includes a profile, cleaned records, descriptive analytics, quality-gate result and invoked agent IDs. This initial workflow is deterministic and does not require Ollama or a paid model API.
 
 See `docs/architecture/STACK_MIGRATION.md`. Do not treat planned agents as implemented. Render free instances have resource and ephemeral-storage limits; the complete distributed topology needs separately provisioned services.
