@@ -60,3 +60,13 @@ Deploy web, gateway, AI/data plane and persistent databases separately. The full
 
 ## Security
 Use service-to-service auth, workspace authorization, upload limits, generated storage names, path confinement, parameterized DB access, bounded concurrency, timeouts and secret management. Never execute uploaded SQL/macros/scripts or log credentials/document contents.
+
+
+### Phase 4 — LangGraph workflow orchestration (initial slice)
+- Added a deterministic LangGraph data-quality graph: validate → profile → clean → descriptive analytics → quality gate.
+- Exposed `POST /workflows/data-quality/run` on the AI/data plane for bounded JSON-record inputs (maximum 10,000 rows).
+- The response includes normalized output, profile/analytics, quality-gate result and the agent IDs actually invoked (A04, A05, A13, A12).
+- Workflow logic is deterministic and does not require an LLM, paid API key, or Ollama service.
+- LangGraph is installed in the AI engine image; tests cover the graph's successful and invalid-input paths.
+
+Remaining: persist workflow/job lifecycle through PostgreSQL, enqueue long-running work through Redis, implement independent-agent execution contracts, and add optional Ollama/CrewAI runtimes behind explicit configuration. This endpoint is synchronous and intended for bounded jobs only.
