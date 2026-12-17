@@ -1,10 +1,15 @@
 from __future__ import annotations
-import hashlib, io, json, os, re, sqlite3, tempfile, time, uuid, zipfile
+import hashlib, os, sqlite3, tempfile, time, uuid
 from pathlib import Path
 from typing import Any
+
 import pandas as pd
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
+
+from cortexx_core.data import clean_dataframe, descriptive_analytics, profile_dataframe, read_table, safe_filename
+from cortexx_core.reports import build_quality_bundle
+from cortexx_core.workspaces import load_active_dataframe, load_source_dataframe, workspace_directory
 
 APP_VERSION = "0.1.0"
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -36,41 +41,20 @@ AGENTS = [
 {"id":"A20","name":"Delivery Packager","domain":"delivery","status":"implemented"}]
 
 def get_dir(sid: str) -> Path:
-    if not re.fullmatch(r"[0-9a-f]{32}", sid) or sid not in SESSIONS:
-        raise HTTPException(404, "Workspace not found or expired")
-    p = WORKDIR / sid
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return workspace_directory(WORKDIR, sid, SESSIONS)
+
 
 def safe_name(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]", "_", Path(name).name)[:100] or "dataset.csv"
+    return safe_filename(name)
 
-def read_table(raw: bytes, filename: str) -> pd.DataFrame:
-    suffix = Path(filename).suffix.lower()
-    try:
-        if suffix == ".csv":
-            try: return pd.read_csv(io.BytesIO(raw), low_memory=False)
-            except UnicodeDecodeError: return pd.read_csv(io.BytesIO(raw), encoding="latin-1", low_memory=False)
-        if suffix in (".xlsx", ".xlsm"): return pd.read_excel(io.BytesIO(raw), engine="openpyxl")
-    except Exception as exc:
-        raise HTTPException(400, "Could not parse file: " + str(exc)[:200])
-    raise HTTPException(415, "Supported formats: CSV, XLSX, XLSM")
 
 def profile(df: pd.DataFrame) -> dict[str, Any]:
-    fields = []
-    for c in df.columns:
-        s = df[c]
-        examples = [str(x)[:100] for x in s.dropna().head(3).tolist()]
-        fields.append({"name":str(c),"dtype":str(s.dtype),"missing":int(s.isna().sum()),
-                       "missing_pct":round(float(s.isna().mean()*100),2),"unique":int(s.nunique(dropna=True)),"examples":examples})
-    return {"rows":int(len(df)),"columns":int(len(df.columns)),
-            "duplicate_rows":int(df.duplicated().sum()) if len(df.columns) else 0,
-            "memory_bytes":int(df.memory_usage(deep=True).sum()),"fields":fields}
+    return profile_dataframe(df)
+
 
 def load_df(sid: str) -> pd.DataFrame:
-    p = get_dir(sid) / "source.csv"
-    if not p.exists(): raise HTTPException(404, "Source data is unavailable")
-    return pd.read_csv(p, low_memory=False)
+    return load_source_dataframe(WORKDIR, sid, SESSIONS)
+
 
 @app.get("/health")
 def health(): return {"status":"ok","version":APP_VERSION,"storage":"ephemeral"}
@@ -104,13 +88,12 @@ def workspace(sid: str):
 
 @app.post("/api/workspaces/{sid}/clean")
 def clean(sid: str):
-    df=load_df(sid); before=profile(df); out=df.copy()
-    out.columns=[re.sub(r"\s+","_",str(c).strip()).lower() or "column_"+str(i+1) for i,c in enumerate(out.columns)]
-    out=out.loc[:,~out.columns.duplicated()].drop_duplicates()
-    for c in out.select_dtypes(include=["object"]).columns:
-        out[c]=out[c].replace(r"^\s*$",pd.NA,regex=True)
-    out.to_csv(get_dir(sid)/"cleaned.csv",index=False)
-    return {"before":before,"after":profile(out),"actions":["Normalized column names","Removed duplicate column names (kept first)","Removed exact duplicate rows","Converted blank text to missing values","Did not impute missing values or drop rows for missingness"]}
+    df = load_df(sid)
+    before = profile(df)
+    cleaned, actions = clean_dataframe(df)
+    cleaned.to_csv(get_dir(sid) / "cleaned.csv", index=False)
+    return {"before": before, "after": profile(cleaned), "actions": actions}
+
 
 @app.post("/api/workspaces/{sid}/database")
 def database(sid: str):
@@ -123,18 +106,9 @@ def database(sid: str):
 
 @app.get("/api/workspaces/{sid}/analytics")
 def analytics(sid: str):
-    d=get_dir(sid); p=d/"cleaned.csv"
-    df=pd.read_csv(p,low_memory=False) if p.exists() else load_df(sid)
-    numeric={}
-    for c in df.select_dtypes(include="number").columns:
-        s=df[c].dropna()
-        numeric[str(c)]={"count":int(s.count()),"mean":None if s.empty else float(s.mean()),
-                         "median":None if s.empty else float(s.median()),"min":None if s.empty else float(s.min()),
-                         "max":None if s.empty else float(s.max()),"std":None if s.count()<2 else float(s.std())}
-    cats={}
-    for c in df.select_dtypes(exclude="number").columns[:12]:
-        cats[str(c)]={str(k):int(v) for k,v in df[c].astype("string").fillna("<missing>").value_counts().head(10).items()}
-    return {"profile":profile(df),"numeric_summary":numeric,"top_categories":cats}
+    df = load_active_dataframe(WORKDIR, sid, SESSIONS)
+    return descriptive_analytics(df)
+
 
 @app.get("/api/workspaces/{sid}/download/{kind}")
 def download(sid: str,kind: str):
@@ -148,19 +122,13 @@ def download(sid: str,kind: str):
         if not p.exists(): raise HTTPException(409,"Create SQLite database first")
         return StreamingResponse(open(p,"rb"),media_type="application/vnd.sqlite3",headers={"Content-Disposition":'attachment; filename="workspace.sqlite"'})
     if kind=="bundle":
-        source=d/"source.csv"; cleaned=d/"cleaned.csv"; db=d/"workspace.sqlite"
-        df=pd.read_csv(cleaned,low_memory=False) if cleaned.exists() else load_df(sid)
-        report={"workspace_id":sid,"source":SESSIONS[sid]["filename"],"source_sha256":SESSIONS[sid]["sha256"],
-                "generated_at_unix":int(time.time()),"profile":profile(df),"analytics":analytics(sid)}
-        buf=io.BytesIO()
-        with zipfile.ZipFile(buf,"w",zipfile.ZIP_DEFLATED) as z:
-            z.write(source,"source_normalized.csv")
-            if cleaned.exists(): z.write(cleaned,"cleaned_dataset.csv")
-            if db.exists(): z.write(db,"workspace.sqlite")
-            z.writestr("quality_analytics_report.json",json.dumps(report,indent=2,default=str))
-            z.writestr("README.txt","CORTEXX export bundle. Data is temporary; retain this ZIP locally.\n")
-        buf.seek(0)
-        return StreamingResponse(buf,media_type="application/zip",headers={"Content-Disposition":'attachment; filename="cortexx-deliverables.zip"'})
+        dataframe = load_active_dataframe(WORKDIR, sid, SESSIONS)
+        bundle = build_quality_bundle(d, sid, SESSIONS[sid], dataframe)
+        return StreamingResponse(
+            bundle,
+            media_type="application/zip",
+            headers={"Content-Disposition":'attachment; filename="cortexx-deliverables.zip"'},
+        )
     raise HTTPException(404,"Unknown download type")
 
 @app.get("/",response_class=HTMLResponse)
