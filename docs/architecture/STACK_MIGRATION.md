@@ -36,7 +36,8 @@ Remaining in this phase: move SQLite persistence behind a repository interface, 
 - Redis adapter provides TTL cache and Streams enqueue operations. PostgreSQL remains the durable job ledger.
 - SQLite+aiosqlite is retained as a lightweight test/development backend.
 - Compose injects local database endpoints into the AI/data-plane container and waits for healthy dependencies.
-- CI tests repository ownership and idempotency using in-memory SQLite.
+- CI tests repository ownership and idempotency using in-memory SQLite and runs `alembic upgrade head` against an isolated SQLite database.
+- Local migration command: `DATABASE_URL=postgresql+asyncpg://<user>:<password>@<host>:5432/<database> alembic upgrade head` (use the configured PostgreSQL URL only after the target database is provisioned).
 
 Remaining: run CI, validate migration against PostgreSQL and MongoDB/Redis containers, implement authenticated API wiring and outbox/recovery semantics. These adapters are not yet used by the live legacy routes; no production database is connected and no data has been migrated.
 
