@@ -17,8 +17,20 @@ services:
     build: ./apps/ai-engine
     environment:
       LEGACY_API_URL: http://legacy-api:8000
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cortexx}:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/${POSTGRES_DB:-cortexx}
+      MONGODB_URI: mongodb://mongo:27017
+      MONGODB_DATABASE: cortexx
+      REDIS_URL: redis://redis:6379/0
     ports: ["8001:8001"]
-    depends_on: [legacy-api]
+    depends_on:
+      legacy-api:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
   legacy-api:
     build:
