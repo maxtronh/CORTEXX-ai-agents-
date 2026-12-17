@@ -74,8 +74,12 @@ def clean_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
 
 def descriptive_analytics(df: pd.DataFrame) -> dict[str, Any]:
     numeric: dict[str, Any] = {}
-    for column in df.select_dtypes(include="number").columns:
-        series = df[column].dropna()
+    numeric_columns = list(df.select_dtypes(include="number").columns)
+    # An all-null column has no inferable dtype; expose it in the numeric
+    # summary with null statistics instead of silently omitting the field.
+    all_null_columns = [column for column in df.columns if df[column].isna().all()]
+    for column in dict.fromkeys([*numeric_columns, *all_null_columns]):
+        series = pd.to_numeric(df[column], errors="coerce").dropna()
         numeric[str(column)] = {
             "count": int(series.count()),
             "mean": None if series.empty else float(series.mean()),
