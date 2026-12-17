@@ -1,0 +1,50 @@
+from __future__ import annotations
+import os
+from typing import Any
+import httpx
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+
+APP_VERSION = "0.2.0"
+LEGACY_API_URL = os.getenv("LEGACY_API_URL", "http://localhost:8000").rstrip("/")
+app = FastAPI(title="CORTEXX AI & Data Plane", version=APP_VERSION,
+              description="AI/data service boundary with legacy MVP compatibility routing.")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in os.getenv("WEB_ORIGINS", "http://localhost:5173").split(",") if origin.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok", "service": "ai-data-plane", "version": APP_VERSION}
+
+@app.get("/api/agents")
+async def list_agents() -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        try:
+            response = await client.get(f"{LEGACY_API_URL}/api/agents")
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=503, detail="Legacy registry unavailable") from exc
+
+@app.api_route("/legacy/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+async def legacy_compatibility_proxy(path: str, request: Request) -> Response:
+    # Fixed upstream origin; request path is never treated as a filesystem path or host.
+    url = f"{LEGACY_API_URL}/{path}"
+    body = await request.body()
+    headers = {k: v for k, v in request.headers.items()
+               if k.lower() not in {"host", "content-length", "connection"}}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=5.0)) as client:
+            upstream = await client.request(request.method, url, params=request.query_params,
+                                            content=body, headers=headers)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Legacy compatibility service unavailable") from exc
+    allowed = {"content-disposition", "content-type", "cache-control"}
+    response_headers = {k: v for k, v in upstream.headers.items() if k.lower() in allowed}
+    return Response(content=upstream.content, status_code=upstream.status_code, headers=response_headers)

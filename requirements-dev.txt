@@ -1,0 +1,5 @@
+-r requirements.txt
+-r requirements-persistence.txt
+-r apps/ai-engine/requirements.txt
+pytest>=8,<9
+pytest-asyncio>=0.25,<2
