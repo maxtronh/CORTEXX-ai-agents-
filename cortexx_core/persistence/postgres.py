@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
 from sqlalchemy import DateTime, ForeignKey, Index, JSON, String, UniqueConstraint, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -100,16 +100,6 @@ def make_session_factory(engine):
     return async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 
-async def session_dependency() -> AsyncIterator[AsyncSession]:
-    engine = make_engine()
-    factory = make_session_factory(engine)
-    try:
-        async with factory() as session:
-            yield session
-    finally:
-        await engine.dispose()
-
-
 class ProjectRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
@@ -140,13 +130,34 @@ class JobRepository:
 
     async def create(self, *, project_id: str, owner_id: str, job_type: str,
                      idempotency_key: str, workspace_id: str | None = None) -> Job:
+        project = await ProjectRepository(self.session).get_owned(project_id=project_id, owner_id=owner_id)
+        if project is None:
+            raise LookupError("Project not found for owner")
+        if workspace_id is not None:
+            result = await self.session.execute(
+                select(Workspace).where(
+                    Workspace.id == workspace_id,
+                    Workspace.project_id == project_id,
+                    Workspace.owner_id == owner_id,
+                )
+            )
+            if result.scalar_one_or_none() is None:
+                raise LookupError("Workspace not found for owner/project")
         existing = await self.get_by_idempotency_key(project_id=project_id, key=idempotency_key)
         if existing:
             return existing
         job = Job(project_id=project_id, owner_id=owner_id, job_type=job_type,
                   idempotency_key=idempotency_key, workspace_id=workspace_id)
         self.session.add(job)
-        await self.session.commit()
+        try:
+            await self.session.commit()
+        except IntegrityError:
+            # Concurrent duplicate submissions race on the unique idempotency constraint.
+            await self.session.rollback()
+            existing = await self.get_by_idempotency_key(project_id=project_id, key=idempotency_key)
+            if existing is None:
+                raise
+            return existing
         await self.session.refresh(job)
         return job
 
