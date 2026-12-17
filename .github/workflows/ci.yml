@@ -17,6 +17,10 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m compileall -q app.py apps/ai-engine/main.py
       - run: pytest -q
+      - name: Validate Alembic migration on SQLite
+        env:
+          DATABASE_URL: sqlite+aiosqlite:///./migration-test.db
+        run: alembic upgrade head
   frontend-build:
     runs-on: ubuntu-latest
     defaults:
