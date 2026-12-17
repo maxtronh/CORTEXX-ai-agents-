@@ -27,3 +27,8 @@ def test_data_quality_graph_runs_all_nodes_and_returns_audit_agents():
 def test_data_quality_graph_rejects_invalid_records():
     with pytest.raises(ValueError, match="at least one row"):
         run_data_quality_workflow([])
+
+
+def test_data_quality_graph_rejects_nested_json_values():
+    with pytest.raises(ValueError, match="must be flattened"):
+        run_data_quality_workflow([{"customer": {"id": 1}}])
