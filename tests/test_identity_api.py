@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps" / "ai-engine"))
 
 from main import app
+from cortexx_core.identity_api import _verify_password
 from cortexx_core.job_api import get_session
 from cortexx_core.persistence.postgres import Base, make_engine, make_session_factory
 
@@ -108,3 +109,15 @@ async def test_password_change_revokes_refresh_sessions(tmp_path, monkeypatch):
     finally:
         app.dependency_overrides.pop(get_session, None)
         await engine.dispose()
+
+
+
+@pytest.mark.parametrize(
+    "encoded",
+    [
+        "pbkdf2_sha256$310000$00$00",
+        "pbkdf2_sha256$310000$00112233445566778899aabbccddeeff$00",
+    ],
+)
+def test_password_verifier_rejects_malformed_salt_or_digest(encoded):
+    assert _verify_password("long-enough-password", encoded) is False
