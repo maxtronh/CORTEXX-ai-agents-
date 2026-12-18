@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 import time
 import uuid
@@ -23,11 +24,35 @@ class AgentResult(BaseModel):
     duration_ms: float
 
 
+MAX_TABLE_COLUMNS = 250
+MAX_TABLE_CELLS = 1_000_000
+
+
+def _normalized_unique_columns(columns: list[Any]) -> list[str]:
+    used: set[str] = set()
+    normalized: list[str] = []
+    for index, name in enumerate(columns):
+        base = re.sub(r"\\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
+        candidate = base
+        suffix = 2
+        while candidate in used:
+            candidate = f"{base}_{suffix}"
+            suffix += 1
+        used.add(candidate)
+        normalized.append(candidate)
+    return normalized
+
+
 def _frame(records: list[dict[str, Any]]) -> pd.DataFrame:
     if any(not isinstance(row, dict) or not row for row in records):
         raise ValueError("each record must be a non-empty JSON object")
-    if max(len(row) for row in records) > 250:
+    if max(len(row) for row in records) > MAX_TABLE_COLUMNS:
         raise ValueError("maximum 250 fields per record")
+    columns = list(dict.fromkeys(key for row in records for key in row))
+    if len(columns) > MAX_TABLE_COLUMNS:
+        raise ValueError("maximum 250 distinct columns across the dataset")
+    if len(records) * len(columns) > MAX_TABLE_CELLS:
+        raise ValueError("dataset exceeds the 1000000-cell processing budget")
     if any(isinstance(value, (dict, list)) for row in records for value in row.values()):
         raise ValueError("nested JSON objects and arrays are not supported by tabular agents")
     return pd.DataFrame(records)
@@ -67,6 +92,14 @@ def _clean(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dict[st
     return {"records": cleaned, "rows_before": len(records), "rows_after": len(cleaned)}
 
 
+def _finite_float(value: Any) -> float | None:
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
 def _analytics(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]:
     frame = _frame(records)
     numeric: dict[str, Any] = {}
@@ -74,10 +107,10 @@ def _analytics(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, An
         series = frame[column].dropna()
         numeric[str(column)] = {
             "count": int(series.count()),
-            "mean": None if series.empty else float(series.mean()),
-            "median": None if series.empty else float(series.median()),
-            "min": None if series.empty else float(series.min()),
-            "max": None if series.empty else float(series.max()),
+            "mean": _finite_float(series.mean()) if not series.empty else None,
+            "median": _finite_float(series.median()) if not series.empty else None,
+            "min": _finite_float(series.min()) if not series.empty else None,
+            "max": _finite_float(series.max()) if not series.empty else None,
         }
     categories: dict[str, Any] = {}
     for column in frame.select_dtypes(exclude="number").columns[:12]:
