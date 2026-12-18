@@ -3,5 +3,7 @@ import { HealthController } from "./health.controller";
 import { RegistryController } from "./registry.controller";
 import { JobsController } from "./jobs.controller";
 import { AuthController } from "./auth.controller";
-@Module({ controllers: [HealthController, RegistryController, JobsController, AuthController] })
+import { ModelsController } from "./models.controller";
+import { ModelsController } from "./models.controller";
+@Module({ controllers: [HealthController, RegistryController, JobsController, AuthController, ModelsController] })
 export class AppModule {}
