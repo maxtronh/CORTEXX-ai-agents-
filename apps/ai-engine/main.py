@@ -25,7 +25,7 @@ class DataQualityBodyLimitMiddleware:
         self.max_bytes = max_bytes
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http" or scope.get("path") != "/workflows/data-quality/run":
+        if scope["type"] != "http" or scope.get("path") not in {"/workflows/data-quality/run", "/agents/execute"}:
             await self.app(scope, receive, send)
             return
 
@@ -112,7 +112,7 @@ def execute_data_quality_workflow(payload: DataQualityRequest) -> dict[str, Any]
 
 
 @app.post("/agents/execute")
-async def execute_independent_agent(payload: AgentTask) -> dict[str, Any]:
+def execute_independent_agent(payload: AgentTask) -> dict[str, Any]:
     try:
         result = execute_agent_task(payload)
         return result.model_dump()
