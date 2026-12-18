@@ -91,17 +91,21 @@ async def process_job(
         async with session_factory() as session:
             repo = JobRepository(session)
             if await repo.is_cancel_requested(job_id=job.id, lease_token=job.lease_token):
-                await repo.fail(
+                cancelled = await repo.fail(
                     job_id=job.id, lease_token=job.lease_token,
                     error_code="CANCELLED", error_message="Cancellation acknowledged by worker",
                 )
-            else:
-                completed = await repo.complete(
-                    job_id=job.id, lease_token=job.lease_token, result_payload=result,
-                )
-                if not completed:
-                    logger.warning("Completion rejected because lease is no longer valid: %s", job.id)
+                if not cancelled:
+                    logger.warning("Cancellation acknowledgement rejected for job %s", job.id)
                     return False
+                logger.info("Cancelled job %s", job.id)
+                return True
+            completed = await repo.complete(
+                job_id=job.id, lease_token=job.lease_token, result_payload=result,
+            )
+            if not completed:
+                logger.warning("Completion rejected because lease is no longer valid: %s", job.id)
+                return False
         logger.info("Completed job %s", job.id)
         return True
     except Exception as exc:
