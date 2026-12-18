@@ -18,7 +18,7 @@ The original root `app.py` MVP remains in place during migration. Existing CSV/X
 Python 3.11+:
 ```bash
 python -m venv .venv
-# Windows: .venv\\Scripts\\activate
+# Windows: .venv\Scripts\activate
 source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app:app --reload
@@ -42,5 +42,20 @@ curl -X POST http://localhost:8001/workflows/data-quality/run \
   -d '{"source_name":"orders.json","records":[{"Order ID":1,"Amount":10},{"Order ID":2,"Amount":null}]}'
 ```
 The response includes a profile, cleaned records, descriptive analytics, quality-gate result and invoked agent IDs. This initial workflow is deterministic and does not require Ollama or a paid model API.
+
+### Run an independent agent
+The AI/data plane exposes `POST /agents/execute` for the first four deterministic independent handlers:
+- `A04`: data profiling
+- `A05`: data cleaning
+- `A12`: quality assurance
+- `A13`: descriptive analytics
+
+Example request:
+```bash
+curl -X POST http://127.0.0.1:8001/agents/execute \
+  -H "Content-Type: application/json" \
+  -d '{"agent_id":"A04","records":[{"amount":10},{"amount":null}]}'
+```
+Other registry agents are not advertised as independently executable until their handlers exist. This runtime does not require a paid model API and does not execute arbitrary code or SQL.
 
 See `docs/architecture/STACK_MIGRATION.md`. Do not treat planned agents as implemented. Render free instances have resource and ephemeral-storage limits; the complete distributed topology needs separately provisioned services.

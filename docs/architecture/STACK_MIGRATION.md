@@ -60,3 +60,12 @@ Deploy web, gateway, AI/data plane and persistent databases separately. The full
 
 ## Security
 Use service-to-service auth, workspace authorization, upload limits, generated storage names, path confinement, parameterized DB access, bounded concurrency, timeouts and secret management. Never execute uploaded SQL/macros/scripts or log credentials/document contents.
+
+
+## Phase 5 — Independent agent runtime (initial slice)
+- Introduced AgentTask/AgentResult contracts and a bounded handler registry in `apps/ai-engine/agent_runtime.py`.
+- Added `POST /agents/execute` for independent execution.
+- Four real deterministic handlers are available: A04 profiler, A05 cleaner, A12 quality gate and A13 descriptive analytics.
+- Remaining registry entries are not falsely advertised as independently executable; they remain unavailable until implemented.
+- Runtime rejects nested JSON and oversized tabular payloads, uses no LLM by default, and performs no arbitrary code or SQL execution.
+- Unit tests cover the four handlers, unsupported agent IDs and invalid nested data.

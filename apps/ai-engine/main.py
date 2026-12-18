@@ -10,6 +10,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from workflows import run_data_quality_workflow
+from agent_runtime import AgentTask, execute_agent_task
 
 APP_VERSION = "0.2.0"
 LEGACY_API_URL = os.getenv("LEGACY_API_URL", "http://localhost:8000").rstrip("/")
@@ -24,7 +25,7 @@ class DataQualityBodyLimitMiddleware:
         self.max_bytes = max_bytes
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http" or scope.get("path") != "/workflows/data-quality/run":
+        if scope["type"] != "http" or scope.get("path") not in {"/workflows/data-quality/run", "/agents/execute"}:
             await self.app(scope, receive, send)
             return
 
@@ -106,6 +107,17 @@ def execute_data_quality_workflow(payload: DataQualityRequest) -> dict[str, Any]
     # A sync endpoint is dispatched by FastAPI to its worker thread pool.
     try:
         return run_data_quality_workflow(payload.records, payload.source_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/agents/execute")
+def execute_independent_agent(payload: AgentTask) -> dict[str, Any]:
+    try:
+        result = execute_agent_task(payload)
+        return result.model_dump()
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
