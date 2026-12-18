@@ -32,7 +32,7 @@ def _normalized_unique_columns(columns: list[Any]) -> list[str]:
     used: set[str] = set()
     normalized: list[str] = []
     for index, name in enumerate(columns):
-        base = re.sub(r"\\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
+        base = re.sub(r"\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
         candidate = base
         suffix = 2
         while candidate in used:
