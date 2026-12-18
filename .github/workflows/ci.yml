@@ -41,7 +41,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
-      - run: python -m compileall -q app.py apps/ai-engine/main.py apps/ai-engine/workflows.py apps/ai-engine/agent_runtime.py apps/ai-engine/worker.py
+      - run: python -m compileall -q app.py apps/ai-engine/main.py apps/ai-engine/workflows.py apps/ai-engine/agent_runtime.py apps/ai-engine/model_gateway.py apps/ai-engine/worker.py
       - name: Validate Alembic migration on PostgreSQL
         env:
           DATABASE_URL: postgresql+asyncpg://cortexx:cortexx@localhost:5432/cortexx
