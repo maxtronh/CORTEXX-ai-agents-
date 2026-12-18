@@ -1,4 +1,6 @@
-# CORTEXX AI Workforce
+# TIMELORE AI SYSTEM
+
+Formerly CORTEXX AI Workforce.
 
 A modular data-operations and multi-agent workspace. This repository is being migrated incrementally from the original FastAPI MVP to a high-performance split architecture.
 
