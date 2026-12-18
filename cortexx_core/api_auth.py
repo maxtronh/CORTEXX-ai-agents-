@@ -8,7 +8,7 @@ import os
 import time
 from typing import Any
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 _bearer = HTTPBearer(auto_error=False)
@@ -18,16 +18,8 @@ def _decode_segment(value: str) -> bytes:
     return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
-async def require_user(
-    request: Request,
-    credentials: HTTPAuthorizationCredentials | None = None,
-) -> str:
-    # The endpoint dependency supplies credentials explicitly via HTTPBearer below.
-    raise RuntimeError("Use authenticated_user dependency")
-
-
 async def authenticated_user(
-    credentials: HTTPAuthorizationCredentials | None = __import__("fastapi").Depends(_bearer),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> str:
     secret = os.getenv("CORTEXX_JWT_SECRET", "")
     if len(secret) < 32:
