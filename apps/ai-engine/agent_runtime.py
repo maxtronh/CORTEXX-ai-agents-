@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+import re
+import time
+import uuid
+from typing import Any, Callable
+
+import pandas as pd
+from pydantic import BaseModel, Field
+
+
+class AgentTask(BaseModel):
+    agent_id: str = Field(pattern=r"^A\d{2}$")
+    records: list[dict[str, Any]] = Field(min_length=1, max_length=10_000)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+
+
+class AgentResult(BaseModel):
+    run_id: str
+    agent_id: str
+    status: str
+    output: dict[str, Any]
+    duration_ms: float
+
+
+def _frame(records: list[dict[str, Any]]) -> pd.DataFrame:
+    if any(not isinstance(row, dict) or not row for row in records):
+        raise ValueError("each record must be a non-empty JSON object")
+    if max(len(row) for row in records) > 250:
+        raise ValueError("maximum 250 fields per record")
+    if any(isinstance(value, (dict, list)) for row in records for value in row.values()):
+        raise ValueError("nested JSON objects and arrays are not supported by tabular agents")
+    return pd.DataFrame(records)
+
+
+def _profile(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]:
+    frame = _frame(records)
+    fields = []
+    for column in frame.columns:
+        series = frame[column]
+        fields.append({
+            "name": str(column),
+            "dtype": str(series.dtype),
+            "missing": int(series.isna().sum()),
+            "unique": int(series.nunique(dropna=True)),
+        })
+    return {
+        "rows": int(len(frame)),
+        "columns": int(len(frame.columns)),
+        "duplicate_rows": int(frame.duplicated().sum()) if len(frame.columns) else 0,
+        "fields": fields,
+    }
+
+
+def _clean(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dict[str, Any]:
+    frame = _frame(records)
+    frame.columns = [
+        re.sub(r"\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
+        for index, name in enumerate(frame.columns)
+    ]
+    frame = frame.loc[:, ~frame.columns.duplicated()]
+    if parameters.get("drop_duplicates", True):
+        frame = frame.drop_duplicates()
+    for column in frame.select_dtypes(include=["object"]).columns:
+        frame[column] = frame[column].replace(r"^\s*$", pd.NA, regex=True)
+    cleaned = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
+    return {"records": cleaned, "rows_before": len(records), "rows_after": len(cleaned)}
+
+
+def _analytics(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]:
+    frame = _frame(records)
+    numeric: dict[str, Any] = {}
+    for column in frame.select_dtypes(include="number").columns:
+        series = frame[column].dropna()
+        numeric[str(column)] = {
+            "count": int(series.count()),
+            "mean": None if series.empty else float(series.mean()),
+            "median": None if series.empty else float(series.median()),
+            "min": None if series.empty else float(series.min()),
+            "max": None if series.empty else float(series.max()),
+        }
+    categories: dict[str, Any] = {}
+    for column in frame.select_dtypes(exclude="number").columns[:12]:
+        categories[str(column)] = {
+            str(key): int(value)
+            for key, value in frame[column].astype("string").fillna("<missing>").value_counts().head(10).items()
+        }
+    return {"numeric_summary": numeric, "top_categories": categories}
+
+
+def _quality(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]:
+    frame = _frame(records)
+    duplicates = int(frame.duplicated().sum()) if len(frame.columns) else 0
+    unique_columns = bool(frame.columns.is_unique)
+    return {
+        "passed": duplicates == 0 and unique_columns,
+        "duplicate_rows": duplicates,
+        "unique_column_names": unique_columns,
+        "empty_rows": int(frame.isna().all(axis=1).sum()) if len(frame.columns) else len(records),
+    }
+
+
+HANDLERS: dict[str, Callable[[list[dict[str, Any]], dict[str, Any]], dict[str, Any]]] = {
+    "A04": _profile,
+    "A05": _clean,
+    "A12": _quality,
+    "A13": _analytics,
+}
+
+
+def execute_agent_task(task: AgentTask) -> AgentResult:
+    handler = HANDLERS.get(task.agent_id)
+    if handler is None:
+        raise LookupError(f"agent {task.agent_id} has no independent execution handler")
+    started = time.perf_counter()
+    output = handler(task.records, task.parameters)
+    return AgentResult(
+        run_id=str(uuid.uuid4()),
+        agent_id=task.agent_id,
+        status="completed",
+        output=output,
+        duration_ms=round((time.perf_counter() - started) * 1000, 3),
+    )

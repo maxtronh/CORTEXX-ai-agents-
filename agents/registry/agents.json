@@ -28,14 +28,14 @@
       "name": "Data Profiler",
       "domain": "data",
       "status": "implemented",
-      "execution_mode": "legacy-mvp"
+      "execution_mode": "independent-runtime"
     },
     {
       "id": "A05",
       "name": "Data Cleaner",
       "domain": "data",
       "status": "implemented",
-      "execution_mode": "legacy-mvp"
+      "execution_mode": "independent-runtime"
     },
     {
       "id": "A06",
@@ -84,14 +84,14 @@
       "name": "Quality Assurance",
       "domain": "quality",
       "status": "implemented",
-      "execution_mode": "legacy-mvp"
+      "execution_mode": "independent-runtime"
     },
     {
       "id": "A13",
       "name": "Descriptive Analytics",
       "domain": "analytics",
       "status": "implemented",
-      "execution_mode": "legacy-mvp"
+      "execution_mode": "independent-runtime"
     },
     {
       "id": "A14",

@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
-      - run: python -m compileall -q app.py apps/ai-engine/main.py apps/ai-engine/workflows.py
+      - run: python -m compileall -q app.py apps/ai-engine/main.py apps/ai-engine/workflows.py apps/ai-engine/agent_runtime.py
       - run: pytest -q
       - name: Validate Alembic migration on SQLite
         env:
