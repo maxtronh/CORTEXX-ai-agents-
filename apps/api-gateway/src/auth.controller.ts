@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Get, Headers, HttpException, HttpStatus, Post,
+  Body, Controller, Get, Headers, HttpCode, HttpException, HttpStatus, Post,
 } from "@nestjs/common";
 
 @Controller("api/auth")
@@ -41,26 +41,31 @@ export class AuthController {
   }
 
   @Post("register")
+  @HttpCode(HttpStatus.CREATED)
   register(@Body() body: unknown) {
     return this.forward("/api/auth/register", "POST", undefined, body);
   }
 
   @Post("login")
+  @HttpCode(HttpStatus.OK)
   login(@Body() body: unknown) {
     return this.forward("/api/auth/login", "POST", undefined, body);
   }
 
   @Post("refresh")
+  @HttpCode(HttpStatus.OK)
   refresh(@Body() body: unknown) {
     return this.forward("/api/auth/refresh", "POST", undefined, body);
   }
 
   @Post("logout")
+  @HttpCode(HttpStatus.NO_CONTENT)
   logout(@Body() body: unknown) {
     return this.forward("/api/auth/logout", "POST", undefined, body);
   }
 
   @Post("password")
+  @HttpCode(HttpStatus.OK)
   changePassword(
     @Headers("authorization") authorization: string | undefined,
     @Body() body: unknown,
