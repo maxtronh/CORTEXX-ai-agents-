@@ -49,8 +49,8 @@ async def test_stream_chat_emits_incremental_content_and_completion():
         return httpx.Response(
             200,
             content=(
-                '{"message":{"content":"Hello "},"done":false}\\n'
-                '{"message":{"content":"world"},"done":true,"model":"qwen2.5:3b"}\\n'
+                '{"message":{"content":"Hello "},"done":false}\n'
+                '{"message":{"content":"world"},"done":true,"model":"qwen2.5:3b"}\n'
             ),
         )
 
