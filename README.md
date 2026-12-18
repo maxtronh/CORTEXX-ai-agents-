@@ -63,4 +63,19 @@ The AI-engine container applies Alembic migrations before starting. Its host por
 
 The endpoints return `202 Accepted` for job submission. PostgreSQL is the durable source of truth; Redis dispatch and worker execution are Phase 7 and are not yet connected to this API, so jobs remain queued until workers are implemented.
 
+### Run an independent agent
+The AI/data plane exposes `POST /agents/execute` for the first four deterministic independent handlers:
+- `A04`: data profiling
+- `A05`: data cleaning
+- `A12`: quality assurance
+- `A13`: descriptive analytics
+
+Example request:
+```bash
+curl -X POST http://127.0.0.1:8001/agents/execute \
+  -H "Content-Type: application/json" \
+  -d '{"agent_id":"A04","records":[{"amount":10},{"amount":null}]}'
+```
+Other registry agents are not advertised as independently executable until their handlers exist. This runtime does not require a paid model API and does not execute arbitrary code or SQL.
+
 See `docs/architecture/STACK_MIGRATION.md`. Do not treat planned agents as implemented. Render free instances have resource and ephemeral-storage limits; the complete distributed topology needs separately provisioned services.

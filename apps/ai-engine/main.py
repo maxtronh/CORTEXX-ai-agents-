@@ -11,6 +11,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from workflows import run_data_quality_workflow
+from agent_runtime import AgentTask, execute_agent_task
 from cortexx_core.job_api import router as durable_jobs_router
 from cortexx_core.persistence.postgres import make_engine, make_session_factory
 
@@ -29,7 +30,7 @@ class DataQualityBodyLimitMiddleware:
     async def __call__(self, scope, receive, send) -> None:
         path = scope.get("path", "")
         if scope["type"] != "http" or (
-            path != "/workflows/data-quality/run" and not path.startswith("/api/")
+            path not in {"/workflows/data-quality/run", "/agents/execute"} and not path.startswith("/api/")
         ):
             await self.app(scope, receive, send)
             return
@@ -125,6 +126,17 @@ def execute_data_quality_workflow(payload: DataQualityRequest) -> dict[str, Any]
     # A sync endpoint is dispatched by FastAPI to its worker thread pool.
     try:
         return run_data_quality_workflow(payload.records, payload.source_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/agents/execute")
+def execute_independent_agent(payload: AgentTask) -> dict[str, Any]:
+    try:
+        result = execute_agent_task(payload)
+        return result.model_dump()
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
