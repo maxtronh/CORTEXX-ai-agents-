@@ -32,9 +32,10 @@ Open http://127.0.0.1:8000.
 - Phase 3: SQLAlchemy/Alembic operational schema, MongoDB document repository and Redis adapters — foundation implemented; PostgreSQL and Redis service integration tests are now in CI.
 - Phase 4: LangGraph deterministic data-quality workflow — initial slice implemented; CrewAI specialist runtime and optional Ollama inference remain future work.
 - Phase 5: independent deterministic agent runtime — four executable specialists; broader agent coverage remains future work.
-- Phase 6: PostgreSQL durable job lifecycle, JWT-protected project/job API, owner-scoped status/cancellation and live PostgreSQL integration — implemented in draft PR #5; final review and staged runtime validation pending.
-- Phase 7: Redis Streams consumer groups, lease-aware workers, retries, dead-letter handling and PostgreSQL recovery polling — implemented in draft PR #6; CI and review pending.
-- Phase 8: staged deployment and production hardening — pending.
+- Phase 6: PostgreSQL durable job lifecycle, JWT-protected project/job API, owner-scoped status/cancellation and live PostgreSQL integration — implemented in reconciled PR #13; merge/review gate pending.
+- Phase 7: Redis Streams consumer groups, lease-aware workers, retries, dead-letter handling and PostgreSQL recovery polling — implemented in reconciled PR #15; final CI/review gates pending.
+- Phase 8: identity API foundation (PostgreSQL users, registration/login, rotating refresh sessions, logout, password change and role-guarded admin listing) — implemented in reconciled PR #16; email verification, credential rate limiting and operator bootstrap for the first admin remain pending.
+- Phase 9: staged deployment and production hardening — pending.
 
 ### Run the LangGraph workflow API
 The AI/data plane exposes a synchronous JSON-record workflow for bounded inputs (up to 10,000 rows):
@@ -78,7 +79,7 @@ docker compose up --build
 ```
 The AI-engine container applies Alembic migrations before starting. Its host port is loopback-only; external clients should use the NestJS gateway. The default local PostgreSQL password is for development only and must be overridden outside a disposable local environment.
 
-The endpoints return `202 Accepted` for job submission. PostgreSQL is the durable source of truth; Redis dispatch and worker execution are Phase 7 and are not yet connected to this API, so jobs remain queued until workers are implemented.
+The endpoints return `202 Accepted` for job submission. PostgreSQL is the durable source of truth; Redis Streams dispatches wake-up events to worker consumer groups. Workers use PostgreSQL leases, retries, and recovery polling. The current worker executes `data_quality` jobs only.
 
 
 ### Redis Streams workers (Phase 7)
