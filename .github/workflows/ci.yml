@@ -9,6 +9,22 @@ permissions:
 jobs:
   python-checks:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cortexx
+          POSTGRES_PASSWORD: cortexx
+          POSTGRES_DB: cortexx
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cortexx -d cortexx"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      CORTEXX_POSTGRES_TEST_URL: postgresql+asyncpg://cortexx:cortexx@localhost:5432/cortexx
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -16,6 +32,10 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: python -m compileall -q app.py apps/ai-engine/main.py apps/ai-engine/workflows.py apps/ai-engine/agent_runtime.py
+      - name: Validate Alembic migration on PostgreSQL
+        env:
+          DATABASE_URL: postgresql+asyncpg://cortexx:cortexx@localhost:5432/cortexx
+        run: alembic upgrade head
       - run: pytest -q
       - name: Validate Alembic migration on SQLite
         env:

@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field
+
+from cortexx_core.api_auth import authenticated_user
+from cortexx_core.persistence.postgres import JobRepository, ProjectRepository
+
+router = APIRouter(prefix="/api", tags=["durable-jobs"])
+
+
+async def get_session(request: Request):
+    factory = getattr(request.app.state, "session_factory", None)
+    if factory is None:
+        raise HTTPException(status_code=503, detail="Persistence is not initialized")
+    async with factory() as session:
+        yield session
+
+
+class ProjectCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class ProjectResponse(BaseModel):
+    id: str
+    name: str
+    status: str
+
+
+class JobCreate(BaseModel):
+    job_type: str = Field(min_length=1, max_length=100)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    max_attempts: int = Field(default=3, ge=1, le=20)
+
+
+class JobResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    project_id: str
+    owner_id: str
+    job_type: str
+    status: str
+    payload: dict[str, Any]
+    result: dict[str, Any] | None
+    error_code: str | None
+    error_message: str | None
+    attempt_count: int
+    max_attempts: int
+    progress: int
+    created_at: Any
+    updated_at: Any
+    started_at: Any
+    completed_at: Any
+    cancel_requested_at: Any
+
+
+@router.post("/projects", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
+async def create_project(
+    body: ProjectCreate,
+    owner_id: str = Depends(authenticated_user),
+    session=Depends(get_session),
+):
+    project = await ProjectRepository(session).create(owner_id=owner_id, name=body.name)
+    return ProjectResponse(id=project.id, name=project.name, status=project.status)
+
+
+@router.post("/projects/{project_id}/jobs", response_model=JobResponse, status_code=status.HTTP_202_ACCEPTED)
+async def submit_job(
+    project_id: str,
+    body: JobCreate,
+    idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=200),
+    owner_id: str = Depends(authenticated_user),
+    session=Depends(get_session),
+):
+    if len(json.dumps(body.payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > 7 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Job payload exceeds 7 MiB")
+    if body.job_type != "data_quality":
+        raise HTTPException(status_code=422, detail="Unsupported job_type")
+    try:
+        job = await JobRepository(session).create(
+            project_id=project_id, owner_id=owner_id, job_type=body.job_type,
+            idempotency_key=idempotency_key, payload=body.payload,
+            max_attempts=body.max_attempts,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Project not found") from exc
+    return JobResponse.model_validate(job)
+
+
+@router.get("/jobs/{job_id}", response_model=JobResponse)
+async def get_job(
+    job_id: str,
+    owner_id: str = Depends(authenticated_user),
+    session=Depends(get_session),
+):
+    job = await JobRepository(session).get_owned(job_id=job_id, owner_id=owner_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return JobResponse.model_validate(job)
+
+
+@router.delete("/jobs/{job_id}", response_model=JobResponse)
+async def cancel_job(
+    job_id: str,
+    owner_id: str = Depends(authenticated_user),
+    session=Depends(get_session),
+):
+    job = await JobRepository(session).request_cancel(job_id=job_id, owner_id=owner_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return JobResponse.model_validate(job)

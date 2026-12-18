@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -11,6 +12,8 @@ from pydantic import BaseModel, Field
 
 from workflows import run_data_quality_workflow
 from agent_runtime import AgentTask, execute_agent_task
+from cortexx_core.job_api import router as durable_jobs_router
+from cortexx_core.persistence.postgres import make_engine, make_session_factory
 
 APP_VERSION = "0.2.0"
 LEGACY_API_URL = os.getenv("LEGACY_API_URL", "http://localhost:8000").rstrip("/")
@@ -25,7 +28,10 @@ class DataQualityBodyLimitMiddleware:
         self.max_bytes = max_bytes
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http" or scope.get("path") not in {"/workflows/data-quality/run", "/agents/execute"}:
+        path = scope.get("path", "")
+        if scope["type"] != "http" or (
+            path not in {"/workflows/data-quality/run", "/agents/execute"} and not path.startswith("/api/")
+        ):
             await self.app(scope, receive, send)
             return
 
@@ -70,11 +76,24 @@ class DataQualityBodyLimitMiddleware:
         await self.app(scope, replay_receive, send)
 
 
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    engine = make_engine()
+    application.state.database_engine = engine
+    application.state.session_factory = make_session_factory(engine)
+    try:
+        yield
+    finally:
+        await engine.dispose()
+
+
 app = FastAPI(
     title="CORTEXX AI & Data Plane",
     version=APP_VERSION,
     description="AI/data service boundary with legacy MVP compatibility routing.",
+    lifespan=lifespan,
 )
+app.include_router(durable_jobs_router)
 app.add_middleware(
     DataQualityBodyLimitMiddleware,
     max_bytes=DATA_QUALITY_MAX_BODY_BYTES,

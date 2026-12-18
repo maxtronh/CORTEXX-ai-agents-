@@ -14,13 +14,18 @@ services:
     depends_on: [ai-engine]
     restart: unless-stopped
   ai-engine:
-    build: ./apps/ai-engine
+    build:
+      context: .
+      dockerfile: apps/ai-engine/Dockerfile
     environment:
       LEGACY_API_URL: http://legacy-api:8000
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cortexx}:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/${POSTGRES_DB:-cortexx}
       MONGODB_URI: mongodb://mongo:27017
       MONGODB_DATABASE: cortexx
       REDIS_URL: redis://redis:6379/0
+      CORTEXX_JWT_SECRET: ${CORTEXX_JWT_SECRET:-}
+      CORTEXX_JWT_ISSUER: ${CORTEXX_JWT_ISSUER:-}
+      CORTEXX_JWT_AUDIENCE: ${CORTEXX_JWT_AUDIENCE:-}
     ports: ["127.0.0.1:8001:8001"]
     depends_on:
       legacy-api:
