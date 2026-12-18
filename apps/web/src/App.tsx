@@ -27,6 +27,7 @@ const apiBase = (import.meta.env.VITE_CONTROL_API_URL ?? "http://localhost:3000"
 const refreshKey = "timelore.refresh-token";
 const navItems = [
   { id: "workspace", label: "Workspace", icon: LayoutDashboard },
+  { id: "chat", label: "AI Chat", icon: MessageSquare },
   { id: "agents", label: "Agent registry", icon: Bot },
   { id: "runs", label: "Task runs", icon: Activity },
 ] as const;
