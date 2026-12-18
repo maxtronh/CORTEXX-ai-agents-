@@ -58,3 +58,4 @@ async def test_redis_stream_group_publish_read_reclaim_ack_and_dead_letter():
     )
     assert dead_id == "0-2"
     assert client.entries[-1][0] == "cortexx:jobs:dead"
+    assert client.entries[-1][2] is None
