@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 
 from workflows import run_data_quality_workflow
 from agent_runtime import AgentTask, execute_agent_task
+from agent_runtime import AgentTask, execute_agent_task
 from cortexx_core.job_api import router as durable_jobs_router
+from cortexx_core.identity_api import router as identity_router
 from cortexx_core.persistence.postgres import make_engine, make_session_factory
 from cortexx_core.persistence.redis_adapters import create_redis_client
 
@@ -98,6 +100,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(durable_jobs_router)
+app.include_router(identity_router)
 app.add_middleware(
     DataQualityBodyLimitMiddleware,
     max_bytes=DATA_QUALITY_MAX_BODY_BYTES,
@@ -130,6 +133,17 @@ def execute_data_quality_workflow(payload: DataQualityRequest) -> dict[str, Any]
     # A sync endpoint is dispatched by FastAPI to its worker thread pool.
     try:
         return run_data_quality_workflow(payload.records, payload.source_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/agents/execute")
+def execute_independent_agent(payload: AgentTask) -> dict[str, Any]:
+    try:
+        result = execute_agent_task(payload)
+        return result.model_dump()
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
