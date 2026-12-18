@@ -55,7 +55,10 @@ def _frame(records: list[dict[str, Any]]) -> pd.DataFrame:
         raise ValueError("dataset exceeds the 1000000-cell processing budget")
     if any(isinstance(value, (dict, list)) for row in records for value in row.values()):
         raise ValueError("nested JSON objects and arrays are not supported by tabular agents")
-    return pd.DataFrame(records)
+    return pd.DataFrame({
+        column: pd.Series([row.get(column) for row in records], dtype=object)
+        for column in columns
+    })
 
 
 def _profile(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]:
@@ -99,17 +102,22 @@ def _finite_float(value: Any) -> float | None:
 def _analytics(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]:
     frame = _frame(records)
     numeric: dict[str, Any] = {}
-    for column in frame.select_dtypes(include="number").columns:
-        series = frame[column].dropna()
-        numeric[str(column)] = {
-            "count": int(series.count()),
-            "mean": _finite_float(series.mean()) if not series.empty else None,
-            "median": _finite_float(series.median()) if not series.empty else None,
-            "min": _finite_float(series.min()) if not series.empty else None,
-            "max": _finite_float(series.max()) if not series.empty else None,
-        }
+    categorical_columns = []
+    for column in frame.columns:
+        values = frame[column].dropna().tolist()
+        if values and all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in values):
+            series = pd.Series([float(value) for value in values], dtype="float64")
+            numeric[str(column)] = {
+                "count": int(len(series)),
+                "mean": _finite_float(series.mean()),
+                "median": _finite_float(series.median()),
+                "min": _finite_float(series.min()),
+                "max": _finite_float(series.max()),
+            }
+        else:
+            categorical_columns.append(column)
     categories: dict[str, Any] = {}
-    for column in frame.select_dtypes(exclude="number").columns[:12]:
+    for column in categorical_columns[:12]:
         categories[str(column)] = {
             str(key): int(value)
             for key, value in frame[column].astype("string").fillna("<missing>").value_counts().head(10).items()
