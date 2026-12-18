@@ -29,10 +29,12 @@ Open http://127.0.0.1:8000.
 - Phase 0: repository and legacy MVP audit — complete.
 - Phase 1: React/Vite frontend, NestJS control plane and FastAPI compatibility facade — implemented; CI build checks pass.
 - Phase 2: shared data operations and legacy route extraction — implemented; regression tests in CI.
-- Phase 3: SQLAlchemy/Alembic operational schema, MongoDB extracted-document repository and Redis cache/queue adapters — foundation implemented; real-service integration and API wiring pending.
-- Phase 4: LangGraph deterministic data-quality workflow — initial slice implemented; CrewAI specialist runtime and optional Ollama inference pending.
-- Phase 5: Docker Compose smoke, real database integration, regression, load and resilience testing — pending.
-- Phase 6: staged deployment — pending.
+- Phase 3: SQLAlchemy/Alembic operational schema, MongoDB document repository and Redis adapters — foundation implemented; PostgreSQL and Redis service integration tests are now in CI.
+- Phase 4: LangGraph deterministic data-quality workflow — initial slice implemented; CrewAI specialist runtime and optional Ollama inference remain future work.
+- Phase 5: independent deterministic agent runtime — four executable specialists; broader agent coverage remains future work.
+- Phase 6: PostgreSQL durable job lifecycle, JWT-protected project/job API, owner-scoped status/cancellation and live PostgreSQL integration — implemented in draft PR #5; final review and staged runtime validation pending.
+- Phase 7: Redis Streams consumer groups, lease-aware workers, retries, dead-letter handling and PostgreSQL recovery polling — implemented in draft PR #6; CI and review pending.
+- Phase 8: staged deployment and production hardening — pending.
 
 ### Run the LangGraph workflow API
 The AI/data plane exposes a synchronous JSON-record workflow for bounded inputs (up to 10,000 rows):
@@ -43,6 +45,21 @@ curl -X POST http://localhost:8001/workflows/data-quality/run \
 ```
 The response includes a profile, cleaned records, descriptive analytics, quality-gate result and invoked agent IDs. This initial workflow is deterministic and does not require Ollama or a paid model API.
 
+
+### Run an independent agent
+The AI/data plane exposes `POST /agents/execute` for the first four deterministic independent handlers:
+- `A04`: data profiling
+- `A05`: data cleaning
+- `A12`: quality assurance
+- `A13`: descriptive analytics
+
+Example request:
+```bash
+curl -X POST http://127.0.0.1:8001/agents/execute \
+  -H "Content-Type: application/json" \
+  -d '{"agent_id":"A04","records":[{"amount":10},{"amount":null}]}'
+```
+Other registry agents are not advertised as independently executable until their handlers exist. This runtime does not require a paid model API and does not execute arbitrary code or SQL.
 
 ### Durable jobs API (Phase 6)
 
@@ -61,21 +78,26 @@ docker compose up --build
 ```
 The AI-engine container applies Alembic migrations before starting. Its host port is loopback-only; external clients should use the NestJS gateway. The default local PostgreSQL password is for development only and must be overridden outside a disposable local environment.
 
-The endpoints return `202 Accepted` for job submission. PostgreSQL is the durable source of truth; Redis dispatch and worker execution are Phase 7 and are not yet connected to this API, so jobs remain queued until workers are implemented.
+The endpoints return `202 Accepted` for job submission. PostgreSQL is the durable source of truth; Redis Streams carries dispatch hints to worker consumer groups. Workers use PostgreSQL leases, scheduled retries, and periodic recovery polling.
 
-### Run an independent agent
-The AI/data plane exposes `POST /agents/execute` for the first four deterministic independent handlers:
-- `A04`: data profiling
-- `A05`: data cleaning
-- `A12`: quality assurance
-- `A13`: descriptive analytics
 
-Example request:
+### Redis Streams workers (Phase 7)
+
+The Compose stack now includes a separate worker service. Job submission writes a wake-up event to Redis Stream `cortexx:jobs`; workers use consumer group `cortexx-workers`. PostgreSQL remains authoritative for job state and worker leases.
+
+- Consumer groups distribute new stream messages across worker instances.
+- Workers reclaim stale pending messages with `XAUTOCLAIM`.
+- Every execution must obtain a PostgreSQL lease; the Redis message alone never grants execution rights.
+- Leases are renewed every 15 seconds with a 60-second expiry.
+- Transient failures use durable exponential retry scheduling (1, 2, 4... seconds, capped at 5 minutes); exhausted jobs are written to `cortexx:jobs:dead`.
+- Workers poll PostgreSQL on a timer even while Redis has a continuous stream of messages, recovering due retries and jobs if Redis loses an event or restarts.
+- Running cancellation is cooperative: the worker keeps its lease while the current workflow finishes, then records the cancellation.
+- Worker shutdown has a 90-second Compose grace period.
+
+Scale local workers with:
 ```bash
-curl -X POST http://127.0.0.1:8001/agents/execute \
-  -H "Content-Type: application/json" \
-  -d '{"agent_id":"A04","records":[{"amount":10},{"amount":null}]}'
+docker compose up --build --scale worker=3
 ```
-Other registry agents are not advertised as independently executable until their handlers exist. This runtime does not require a paid model API and does not execute arbitrary code or SQL.
+Each container generates a distinct consumer identity unless `WORKER_ID` is explicitly configured. The current worker supports the `data_quality` job type; other job types are rejected by the API or dead-lettered if inserted outside the API.
 
 See `docs/architecture/STACK_MIGRATION.md`. Do not treat planned agents as implemented. Render free instances have resource and ephemeral-storage limits; the complete distributed topology needs separately provisioned services.
