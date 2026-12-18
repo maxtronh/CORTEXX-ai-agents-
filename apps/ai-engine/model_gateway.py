@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import os
+import re
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from cortexx_core.api_auth import authenticated_user
+
+router = APIRouter(prefix="/api/models", tags=["models"])
+_MODEL_NAME = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
+
+
+class ChatMessage(BaseModel):
+    role: Literal["system", "user", "assistant"]
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class ChatRequest(BaseModel):
+    model: str = Field(min_length=1, max_length=120)
+    messages: list[ChatMessage] = Field(min_length=1, max_length=32)
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
+    num_predict: int = Field(default=1024, ge=1, le=2048)
+
+
+class OllamaProvider:
+    """Small provider boundary for a local Ollama-compatible runtime."""
+
+    def __init__(self) -> None:
+        self.base_url = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/")
+
+    async def list_models(self) -> list[dict]:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=2.0)) as client:
+                response = await client.get(f"{self.base_url}/api/tags")
+                response.raise_for_status()
+                payload = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(status_code=503, detail="Ollama model service is unavailable") from exc
+        models = payload.get("models", []) if isinstance(payload, dict) else []
+        result = []
+        for item in models:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            if isinstance(name, str) and _MODEL_NAME.fullmatch(name):
+                result.append({
+                    "name": name,
+                    "size": item.get("size") if isinstance(item.get("size"), int) else None,
+                    "modified_at": item.get("modified_at") if isinstance(item.get("modified_at"), str) else None,
+                })
+        return result
+
+    async def chat(self, request: ChatRequest) -> dict:
+        models = await self.list_models()
+        if request.model not in {item["name"] for item in models}:
+            raise HTTPException(status_code=422, detail="Selected model is not installed in Ollama")
+        payload = {
+            "model": request.model,
+            "messages": [message.model_dump() for message in request.messages],
+            "stream": False,
+            "options": {
+                "temperature": request.temperature,
+                "num_predict": request.num_predict,
+            },
+        }
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=3.0)) as client:
+                response = await client.post(f"{self.base_url}/api/chat", json=payload)
+                response.raise_for_status()
+                result = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail="Ollama chat request failed") from exc
+        message = result.get("message") if isinstance(result, dict) else None
+        if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+            raise HTTPException(status_code=502, detail="Ollama returned an invalid chat response")
+        return {
+            "model": result.get("model", request.model),
+            "message": {"role": "assistant", "content": message["content"]},
+            "done": result.get("done") is True,
+            "total_duration": result.get("total_duration"),
+            "prompt_eval_count": result.get("prompt_eval_count"),
+            "eval_count": result.get("eval_count"),
+        }
+
+
+provider = OllamaProvider()
+
+
+@router.get("")
+async def list_models(_: str = Depends(authenticated_user)) -> dict:
+    models = await provider.list_models()
+    return {"provider": "ollama", "available": True, "models": models}
+
+
+@router.post("/chat")
+async def chat(request: ChatRequest, _: str = Depends(authenticated_user)) -> dict:
+    return await provider.chat(request)
