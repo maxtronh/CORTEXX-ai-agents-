@@ -55,3 +55,32 @@ def test_agents_reject_nested_json_values():
             agent_id="A04",
             records=[{"customer": {"id": 1}}],
         ))
+
+
+
+def test_cleaner_preserves_columns_that_normalize_to_the_same_name():
+    result = execute_agent_task(AgentTask(
+        agent_id="A05",
+        records=[
+            {"Order ID": 101, "order_id": 202},
+            {"Order ID": 102, "order_id": 203},
+        ],
+    ))
+    assert result.output["records"] == [
+        {"order_id": 101, "order_id_2": 202},
+        {"order_id": 102, "order_id_2": 203},
+    ]
+
+
+def test_agents_reject_excessive_union_of_columns_before_dataframe_creation():
+    records = [{f"field_{index}": index} for index in range(251)]
+    with pytest.raises(ValueError, match="distinct columns"):
+        execute_agent_task(AgentTask(agent_id="A04", records=records))
+
+
+def test_agent_analytics_converts_non_finite_statistics_to_none():
+    result = execute_agent_task(AgentTask(
+        agent_id="A13",
+        records=[{"value": 1e308}, {"value": 1e308}],
+    ))
+    assert result.output["numeric_summary"]["value"]["mean"] is None
