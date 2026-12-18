@@ -160,7 +160,18 @@ async def refresh(body: RefreshBody, session=Depends(get_session)):
     now = utcnow()
     result = await session.execute(select(RefreshSession).where(RefreshSession.token_hash == _token_hash(body.refresh_token)))
     old = result.scalar_one_or_none()
-    if old is None or old.revoked_at is not None or old.expires_at <= now:
+    if old is None:
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
+    if old.revoked_at is not None:
+        await session.execute(
+            update(RefreshSession)
+            .where(RefreshSession.user_id == old.user_id, RefreshSession.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
+        await session.commit()
+        raise HTTPException(status_code=401, detail="Refresh-token reuse detected; sessions revoked")
+    expires_at = old.expires_at.replace(tzinfo=now.tzinfo) if old.expires_at.tzinfo is None else old.expires_at
+    if expires_at <= now:
         raise HTTPException(status_code=401, detail="Invalid refresh token")
     new_token = _new_refresh_token()
     new_session = _issue_refresh(old.user_id, new_token)
