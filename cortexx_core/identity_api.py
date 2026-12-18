@@ -24,7 +24,7 @@ from cortexx_core.job_api import get_session
 router = APIRouter(prefix="/api/auth", tags=["identity"])
 _PASSWORD_ITERATIONS = 310_000
 _REFRESH_DAYS = 30
-_EMAIL_RE = re.compile(r"^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
 def _secret() -> str:
