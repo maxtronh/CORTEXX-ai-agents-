@@ -35,6 +35,8 @@ async def authenticated_user(
             raise ValueError("Malformed JWT")
         header = json.loads(_decode_segment(parts[0]))
         claims: dict[str, Any] = json.loads(_decode_segment(parts[1]))
+        if not isinstance(header, dict) or not isinstance(claims, dict):
+            raise ValueError("JWT header and claims must be JSON objects")
         if header.get("alg") != "HS256" or header.get("typ", "JWT") != "JWT":
             raise ValueError("Unsupported JWT algorithm")
         signing_input = f"{parts[0]}.{parts[1]}".encode()
