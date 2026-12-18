@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, and_, or_, select, update, case
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -22,6 +22,32 @@ def utcnow() -> datetime:
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+
+class User(Base, TimestampMixin):
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    role: Mapped[str] = mapped_column(String(24), nullable=False, default="user")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class RefreshSession(Base):
+    __tablename__ = "refresh_sessions"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_refresh_sessions_token_hash"),
+        Index("ix_refresh_sessions_user_active", "user_id", "revoked_at", "expires_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    replaced_by_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class Project(Base, TimestampMixin):
@@ -274,7 +300,8 @@ class JobRepository:
         now = utcnow()
         selected = await self.session.execute(
             select(Job).where(
-                Job.id == job_id, Job.status == "running",
+                Job.id == job_id,
+                Job.status == "running",
                 Job.lease_token == lease_token,
             ).with_for_update()
         )
@@ -287,33 +314,24 @@ class JobRepository:
         if lease_expires_at <= now:
             return None
 
-        cancelled = Job.cancel_requested_at.is_not(None)
-        result = await self.session.execute(
-            update(Job).where(
-                Job.id == job_id, Job.status == "running",
-                Job.lease_token == lease_token,
-                Job.lease_expires_at == job.lease_expires_at,
-            ).execution_options(synchronize_session=False).values(
-                status=case((cancelled, "cancelled"), else_="completed"),
-                progress=case((cancelled, Job.progress), else_=100),
-                error_code=case((cancelled, "CANCELLED"), else_=None),
-                error_message=case(
-                    (cancelled, "Cancellation acknowledged by worker"),
-                    else_=None,
-                ),
-                completed_at=now, lease_owner=None, lease_token=None,
-                lease_expires_at=None, updated_at=now,
-            ).returning(Job.status)
-        )
-        terminal_status = result.scalar_one_or_none()
-        if terminal_status == "completed":
-            await self.session.execute(
-                update(Job).where(Job.id == job_id, Job.status == "completed")
-                .execution_options(synchronize_session=False).values(result=result_payload)
-            )
+        cancelled = job.cancel_requested_at is not None
+        job.status = "cancelled" if cancelled else "completed"
+        if not cancelled:
+            job.progress = 100
+            job.result = result_payload
+            job.error_code = None
+            job.error_message = None
+        else:
+            job.error_code = "CANCELLED"
+            job.error_message = "Cancellation acknowledged by worker"
+        job.completed_at = now
+        job.lease_owner = None
+        job.lease_token = None
+        job.lease_expires_at = None
+        job.updated_at = now
         await self.session.commit()
         await self.session.refresh(job)
-        return terminal_status
+        return job.status
 
     async def complete(self, *, job_id: str, lease_token: str,
                        result_payload: dict[str, Any]) -> bool:
