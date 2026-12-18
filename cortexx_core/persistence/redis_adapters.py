@@ -43,13 +43,12 @@ class QueueAdapter:
         self.stream = stream
         self.dead_letter_stream = dead_letter_stream
         self.group = group
+        self.reclaim_cursor = "0-0"
 
     async def enqueue(self, *, job_id: str, job_type: str) -> str:
         return await self.client.xadd(
             self.stream,
             {"job_id": job_id, "job_type": job_type},
-            maxlen=10_000,
-            approximate=True,
         )
 
     async def ensure_group(self) -> None:
@@ -76,8 +75,9 @@ class QueueAdapter:
     ) -> list[tuple[str, dict[str, str]]]:
         response = await self.client.xautoclaim(
             self.stream, self.group, consumer,
-            min_idle_time=min_idle_ms, start_id="0-0", count=count,
+            min_idle_time=min_idle_ms, start_id=self.reclaim_cursor, count=count,
         )
+        self.reclaim_cursor = response[0] or "0-0"
         return response[1]
 
     async def acknowledge(self, message_id: str) -> int:
@@ -94,8 +94,6 @@ class QueueAdapter:
                 "error_code": error_code[:100],
                 "error_message": error_message[:4000],
             },
-            maxlen=10_000,
-            approximate=True,
         )
 
     async def ping(self) -> bool:
