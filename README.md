@@ -18,7 +18,7 @@ The original root `app.py` MVP remains in place during migration. Existing CSV/X
 Python 3.11+:
 ```bash
 python -m venv .venv
-# Windows: .venv\\Scripts\\activate
+# Windows: .venv\Scripts\activate
 source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app:app --reload
@@ -52,8 +52,8 @@ The AI/data plane exposes `POST /agents/execute` for the first four deterministi
 
 Example request:
 ```bash
-curl -X POST http://127.0.0.1:8001/agents/execute \\
-  -H "Content-Type: application/json" \\
+curl -X POST http://127.0.0.1:8001/agents/execute \
+  -H "Content-Type: application/json" \
   -d '{"agent_id":"A04","records":[{"amount":10},{"amount":null}]}'
 ```
 Other registry agents are not advertised as independently executable until their handlers exist. This runtime does not require a paid model API and does not execute arbitrary code or SQL.
