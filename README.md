@@ -1,6 +1,9 @@
-# CORTEXX AI Workforce
+# TIMELORE AI SYSTEM
 
-A modular data-operations and multi-agent workspace. This repository is being migrated incrementally from the original FastAPI MVP to a high-performance split architecture.
+> A modular AI workforce for reliable, coordinated execution of data and business workflows.
+
+
+TIMELORE AI SYSTEM is a modular data-operations and multi-agent platform. It is being migrated incrementally from the original FastAPI MVP to a split architecture with a React web interface, NestJS control plane, and Python AI/data plane.
 
 ## Selected stack
 - Web: React + TypeScript + Vite
@@ -12,7 +15,7 @@ A modular data-operations and multi-agent workspace. This repository is being mi
 - Local infrastructure: Docker Compose
 
 ## Compatibility
-The original root `app.py` MVP remains in place during migration. Existing CSV/XLSX upload, profiling, deterministic cleaning, SQLite export, descriptive analytics and ZIP bundle endpoints are not removed. Migration is additive; no destructive database migration is performed. The separate `CORTEXX-TRANSFORMER-1` repository is out of scope.
+The original root `app.py` MVP remains in place during migration. Existing CSV/XLSX upload, profiling, deterministic cleaning, SQLite export, descriptive analytics and ZIP bundle endpoints are not removed. Migration is additive; no destructive database migration is performed. The separate NASA/open-data transformer repository is a distinct project and is out of scope for TIMELORE AI SYSTEM.
 
 ## Run legacy MVP
 Python 3.11+:
