@@ -131,6 +131,8 @@ def verify_access_token(
         signing_input = f"{header_part}.{payload_part}"
         expected = hmac.new(_jwt_secret(secret), signing_input.encode("ascii"), hashlib.sha256).digest()
         supplied = _b64url_decode(signature_part)
+        if _b64url_encode(supplied) != signature_part:
+            raise ValueError("Non-canonical signature encoding")
         if not hmac.compare_digest(expected, supplied):
             raise ValueError("Invalid signature")
         current = int(time.time()) if now is None else int(now)
@@ -140,12 +142,12 @@ def verify_access_token(
             raise ValueError("Missing token subject")
         if payload.get("role") not in {"user", "admin", "service"}:
             raise ValueError("Invalid token role")
-        if not all(isinstance(payload.get(key), int) for key in ("iat", "nbf", "exp")):
+        if not all(type(payload.get(key)) is int for key in ("iat", "nbf", "exp")):
             raise ValueError("Invalid token time claims")
         if payload["iat"] > current + 30 or payload["nbf"] > current or payload["exp"] <= current:
             raise ValueError("Token is not currently valid")
         return payload
     except SecurityConfigurationError:
         raise
-    except (ValueError, TypeError, KeyError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
         raise InvalidTokenError("Invalid or expired access token") from exc
