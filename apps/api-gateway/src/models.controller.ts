@@ -1,6 +1,7 @@
 import {
-  Body, Controller, Get, Headers, HttpException, HttpStatus, Post,
+  Body, Controller, Get, Headers, HttpException, HttpStatus, Post, Res,
 } from "@nestjs/common";
+import type { Response as ExpressResponse } from "express";
 
 @Controller("api/models")
 export class ModelsController {
@@ -52,4 +53,58 @@ export class ModelsController {
   ) {
     return this.forward("/api/models/chat", "POST", authorization, body);
   }
+
+  @Post("chat/stream")
+  async streamChat(
+    @Headers("authorization") authorization: string | undefined,
+    @Body() body: unknown,
+    @Res() response: ExpressResponse,
+  ): Promise<void> {
+    const base = (process.env.AI_ENGINE_URL ?? "http://localhost:8001").replace(/\\/$/, "");
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(`${base}/api/models/chat/stream`, {
+        method: "POST",
+        headers: {
+          ...(authorization ? { authorization } : {}),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(125000),
+      });
+    } catch {
+      response.status(503).json({ detail: "Model provider is temporarily unavailable" });
+      return;
+    }
+    if (!upstream.ok) {
+      const text = await upstream.text();
+      response.status(upstream.status).type("application/json").send(
+        text || JSON.stringify({ detail: "Model stream request failed" }),
+      );
+      return;
+    }
+    response.status(200);
+    response.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    response.setHeader("Cache-Control", "no-cache, no-transform");
+    response.setHeader("X-Accel-Buffering", "no");
+    response.flushHeaders();
+    const reader = upstream.body?.getReader();
+    if (!reader) { response.end(); return; }
+    const onClose = () => { void reader.cancel().catch(() => undefined); };
+    response.on("close", onClose);
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done || response.destroyed) break;
+        response.write(Buffer.from(value));
+      }
+      if (!response.destroyed) response.end();
+    } catch {
+      if (!response.destroyed) response.end();
+    } finally {
+      response.off("close", onClose);
+      await reader.cancel().catch(() => undefined);
+    }
+  }
+
 }
