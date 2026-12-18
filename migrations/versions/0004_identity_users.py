@@ -19,9 +19,7 @@ def upgrade() -> None:
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint("email", name="uq_users_email"),
     )
-    op.create_index("ix_users_email", "users", ["email"], unique=True)
     op.create_table(
         "refresh_sessions",
         sa.Column("id", sa.String(36), primary_key=True),
@@ -41,5 +39,4 @@ def downgrade() -> None:
     op.drop_index("ix_refresh_sessions_user_active", table_name="refresh_sessions")
     op.drop_index("ix_refresh_sessions_user_id", table_name="refresh_sessions")
     op.drop_table("refresh_sessions")
-    op.drop_index("ix_users_email", table_name="users")
     op.drop_table("users")
