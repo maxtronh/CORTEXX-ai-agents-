@@ -94,3 +94,53 @@ def test_cleaner_preserves_large_integer_values_when_other_rows_are_null():
     ))
     assert result.output["records"][0]["id"] == 9007199254740993
     assert isinstance(result.output["records"][0]["id"], int)
+
+
+
+def test_cleaner_normalizes_blank_values_before_deduplication():
+    result = execute_agent_task(AgentTask(
+        agent_id="A05",
+        records=[{"value": "   "}, {"value": None}],
+    ))
+    assert result.output["rows_after"] == 1
+    assert result.output["records"] == [{"value": None}]
+
+
+def test_cleaner_keeps_boolean_and_numeric_values_distinct():
+    result = execute_agent_task(AgentTask(
+        agent_id="A05",
+        records=[{"value": True}, {"value": 1}],
+    ))
+    assert result.output["rows_after"] == 2
+    assert result.output["records"] == [{"value": True}, {"value": 1}]
+
+
+def test_profile_and_quality_use_type_aware_duplicate_counts():
+    records = [{"value": True}, {"value": 1}]
+    profile = execute_agent_task(AgentTask(agent_id="A04", records=records))
+    quality = execute_agent_task(AgentTask(agent_id="A12", records=records))
+    assert profile.output["duplicate_rows"] == 0
+    assert quality.output["duplicate_rows"] == 0
+
+
+def test_analytics_handles_integers_outside_float_range():
+    result = execute_agent_task(AgentTask(
+        agent_id="A13",
+        records=[{"value": 10**309}],
+    ))
+    summary = result.output["numeric_summary"]["value"]
+    assert summary["count"] == 1
+    assert summary["mean"] is None
+    assert summary["median"] is None
+    assert summary["min"] is None
+    assert summary["max"] is None
+
+
+def test_cleaner_can_disable_type_aware_deduplication():
+    result = execute_agent_task(AgentTask(
+        agent_id="A05",
+        records=[{"value": " "}, {"value": None}],
+        parameters={"drop_duplicates": False},
+    ))
+    assert result.output["rows_after"] == 2
+    assert result.output["records"] == [{"value": None}, {"value": None}]
