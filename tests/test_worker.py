@@ -5,7 +5,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps" / "ai-engine"))
 
-from worker import process_job
+from redis.exceptions import RedisError
+
+from worker import SAFE_FAILURE_MESSAGE, process_job, publish_pending_dead_letters
 from cortexx_core.persistence.postgres import (
     Base, JobRepository, ProjectRepository, make_engine, make_session_factory,
 )
@@ -83,5 +85,83 @@ async def test_worker_dead_letters_terminal_job_failure(tmp_path):
         assert queue.acked == ["0-2"]
         assert len(queue.dead_letters) == 1
         assert queue.dead_letters[0]["job_id"] == job_id
+        assert queue.dead_letters[0]["error_message"] == SAFE_FAILURE_MESSAGE
+        assert "Unsupported job type" not in queue.dead_letters[0]["error_message"]
+    finally:
+        await engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_expired_final_attempt_is_published_from_outbox(tmp_path):
+    from datetime import timedelta
+    from sqlalchemy import update
+    from cortexx_core.persistence.postgres import Job, utcnow
+
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path / 'worker-outbox.db'}")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        factory = make_session_factory(engine)
+        async with factory() as session:
+            project = await ProjectRepository(session).create(owner_id="worker-test", name="worker-outbox")
+            job = await JobRepository(session).create(
+                project_id=project.id, owner_id="worker-test", job_type="data_quality",
+                idempotency_key="worker-outbox", max_attempts=1,
+            )
+            claimed = await JobRepository(session).claim_next(worker_id="worker-outbox", job_id=job.id)
+            assert claimed is not None
+            await session.execute(
+                update(Job).where(Job.id == job.id).values(lease_expires_at=utcnow() - timedelta(seconds=1))
+            )
+            await session.commit()
+            assert await JobRepository(session).claim_next(worker_id="worker-recovery") is None
+
+        queue = FakeQueue()
+        assert await publish_pending_dead_letters(session_factory=factory, queue=queue) == 1
+        assert queue.dead_letters[0]["job_id"] == job.id
+        async with factory() as session:
+            assert await JobRepository(session).list_dead_letter_candidates() == []
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_dead_letter_outbox_remains_pending_when_redis_publish_fails(tmp_path):
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path / 'worker-outbox-retry.db'}")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        factory = make_session_factory(engine)
+        async with factory() as session:
+            project = await ProjectRepository(session).create(owner_id="worker-test", name="worker-outbox-retry")
+            job = await JobRepository(session).create(
+                project_id=project.id, owner_id="worker-test", job_type="unknown",
+                idempotency_key="worker-outbox-retry", max_attempts=1,
+            )
+            claimed = await JobRepository(session).claim_next(worker_id="worker-outbox", job_id=job.id)
+            assert claimed is not None
+            assert await JobRepository(session).fail(
+                job_id=job.id, lease_token=claimed.lease_token,
+                error_code="UNSUPPORTED", error_message=SAFE_FAILURE_MESSAGE,
+            )
+
+        class FailingQueue(FakeQueue):
+            def __init__(self):
+                super().__init__()
+                self.fail_once = True
+
+            async def dead_letter(self, **kwargs):
+                if self.fail_once:
+                    self.fail_once = False
+                    raise RedisError("temporary Redis failure")
+                return await super().dead_letter(**kwargs)
+
+        queue = FailingQueue()
+        assert await publish_pending_dead_letters(session_factory=factory, queue=queue) == 0
+        async with factory() as session:
+            assert len(await JobRepository(session).list_dead_letter_candidates()) == 1
+        assert await publish_pending_dead_letters(session_factory=factory, queue=queue) == 1
+        assert len(queue.dead_letters) == 1
     finally:
         await engine.dispose()
