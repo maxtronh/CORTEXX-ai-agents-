@@ -20,7 +20,7 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    model: str = Field(min_length=1, max_length=120)
+    model: str = Field(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9._:/-]{1,120}$")
     messages: list[ChatMessage] = Field(min_length=1, max_length=32)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     num_predict: int = Field(default=1024, ge=1, le=2048)
