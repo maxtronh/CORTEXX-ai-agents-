@@ -363,6 +363,9 @@ export default function App() {
         }
         buffer += decoder.decode();
         if (buffer.trim()) processLine(buffer);
+      } catch (streamError) {
+        await reader.cancel(streamError).catch(() => undefined);
+        throw streamError;
       } finally {
         reader.releaseLock();
       }
