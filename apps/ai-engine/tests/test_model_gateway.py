@@ -1,5 +1,6 @@
 import json
 import sys
+from unittest.mock import AsyncMock
 
 import httpx
 from pathlib import Path
@@ -41,8 +42,6 @@ def test_chat_request_rejects_empty_messages():
 @pytest.mark.asyncio
 async def test_stream_chat_emits_incremental_content_and_completion():
     def handler(request):
-        if request.url.path == "/api/tags":
-            return httpx.Response(200, json={"models": [{"name": "qwen2.5:3b"}]})
         assert request.url.path == "/api/chat"
         payload = json.loads(request.content)
         assert payload["stream"] is True
@@ -56,6 +55,7 @@ async def test_stream_chat_emits_incremental_content_and_completion():
 
     provider = OllamaProvider()
     provider.transport = httpx.MockTransport(handler)
+    provider.list_models = AsyncMock(return_value=[{"name": "qwen2.5:3b"}])
     request = ChatRequest(
         model="qwen2.5:3b",
         messages=[ChatMessage(role="user", content="Say hello")],
