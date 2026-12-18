@@ -213,7 +213,7 @@ export default function App() {
     event.preventDefault();
     const prompt = chatInput.trim();
     if (!prompt || !selectedModel || chatBusy) return;
-    const outgoing: ChatMessage[] = [...chatMessages, { role: "user", content: prompt }].slice(-20);
+    const outgoing = [...chatMessages, { role: "user" as const, content: prompt }].slice(-20);
     setChatMessages(outgoing);
     setChatInput("");
     setChatBusy(true);
