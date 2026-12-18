@@ -62,6 +62,13 @@ async def test_durable_job_api_requires_jwt_and_enforces_owner_scope(tmp_path, m
             project_response = await client.post("/api/projects", headers=owner_headers, json={"name": "durable"})
             assert project_response.status_code == 201
             project_id = project_response.json()["id"]
+            project_list = await client.get("/api/projects", headers=owner_headers)
+            assert project_list.status_code == 200
+            assert [item["id"] for item in project_list.json()] == [project_response.json()["id"]]
+            other_projects = await client.get("/api/projects", headers=other_headers)
+            assert other_projects.status_code == 200
+            assert other_projects.json() == []
+
 
             submit_headers = {**owner_headers, "Idempotency-Key": "request-1"}
             body = {"job_type": "data_quality", "payload": {"records": [{"value": 3}]}, "max_attempts": 2}
