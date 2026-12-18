@@ -27,7 +27,10 @@ class DataQualityBodyLimitMiddleware:
         self.max_bytes = max_bytes
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http" or scope.get("path") != "/workflows/data-quality/run":
+        path = scope.get("path", "")
+        if scope["type"] != "http" or (
+            path != "/workflows/data-quality/run" and not path.startswith("/api/")
+        ):
             await self.app(scope, receive, send)
             return
 
