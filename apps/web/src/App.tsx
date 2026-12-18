@@ -281,6 +281,7 @@ export default function App() {
     setChatInput("");
     setChatBusy(true);
     setNotice(null);
+    let streamingMessageId: string | null = null;
     try {
       let sessionId = currentChatSessionId;
       if (!sessionId) {
@@ -294,24 +295,93 @@ export default function App() {
       }
       const outgoing = [...chatMessages, { role: "user" as const, content: prompt }].slice(-20);
       const savedUserMessage = await api<ChatMessage>(
-        `/api/workbench/sessions/${encodeURIComponent(sessionId)}/messages`,
+        "/api/workbench/sessions/" + encodeURIComponent(sessionId) + "/messages",
         token,
         { method: "POST", body: JSON.stringify({ role: "user", content: prompt }) },
       );
       setChatMessages(current => [...current, savedUserMessage].slice(-40));
-      const response = await api<{ model: string; message: ChatMessage }>("/api/models/chat", token, {
+
+      streamingMessageId = "stream-" + crypto.randomUUID();
+      setChatMessages(current => [...current, {
+        id: streamingMessageId ?? undefined,
+        role: "assistant",
+        content: "Connecting to Ollama…",
+      }].slice(-40));
+
+      const response = await fetch(apiBase + "/api/models/chat/stream", {
         method: "POST",
-        body: JSON.stringify({ model: selectedModel, messages: outgoing.slice(-16), temperature: 0.2, num_predict: 1024 }),
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: selectedModel,
+          messages: outgoing.slice(-16),
+          temperature: 0.2,
+          num_predict: 1024,
+        }),
       });
+      if (!response.ok) {
+        const raw = await response.text();
+        let detail = "Model stream request failed (" + response.status + ")";
+        try {
+          const payload = JSON.parse(raw) as { detail?: string; message?: string };
+          detail = payload.detail ?? payload.message ?? detail;
+        } catch { if (raw) detail = raw; }
+        throw new Error(detail);
+      }
+      if (!response.body) throw new Error("Streaming response body is unavailable.");
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let assistantContent = "";
+      let streamCompleted = false;
+      const processLine = (line: string) => {
+        if (!line.trim()) return;
+        const chunk = JSON.parse(line) as { content?: string; done?: boolean; error?: string };
+        if (chunk.error) throw new Error(chunk.error);
+        if (typeof chunk.content === "string" && chunk.content) {
+          assistantContent += chunk.content;
+          setChatMessages(current => current.map(message =>
+            message.id === streamingMessageId ? { ...message, content: assistantContent } : message,
+          ));
+        }
+        if (chunk.done === true) streamCompleted = true;
+      };
+
+      try {
+        while (true) {
+          const next = await reader.read();
+          if (next.done) break;
+          buffer += decoder.decode(next.value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) processLine(line);
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) processLine(buffer);
+      } finally {
+        reader.releaseLock();
+      }
+      if (!streamCompleted) throw new Error("Model stream ended before completion.");
+      if (!assistantContent.trim()) throw new Error("Model returned an empty response.");
+
       const savedAssistantMessage = await api<ChatMessage>(
-        `/api/workbench/sessions/${encodeURIComponent(sessionId)}/messages`,
+        "/api/workbench/sessions/" + encodeURIComponent(sessionId) + "/messages",
         token,
-        { method: "POST", body: JSON.stringify({ role: "assistant", content: response.message.content }) },
+        { method: "POST", body: JSON.stringify({ role: "assistant", content: assistantContent }) },
       );
-      setChatMessages(current => [...current, savedAssistantMessage].slice(-40));
+      setChatMessages(current => current.map(message =>
+        message.id === streamingMessageId ? savedAssistantMessage : message,
+      ));
+      streamingMessageId = null;
       await loadChatSessions();
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Model request failed. Your user message remains saved in this session." });
+      if (streamingMessageId) {
+        setChatMessages(current => current.filter(message => message.id !== streamingMessageId));
+      }
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Model stream failed. Your user message remains saved in this session." });
     } finally {
       setChatBusy(false);
     }
@@ -356,7 +426,7 @@ export default function App() {
         </form> : <div className="workbench-grid">
           <section className="panel composer-panel">
             <div className="panel-title"><div><span className="section-kicker">TASK COMPOSER / 02</span><h2>Dispatch a data task</h2></div><span className="available-tag"><i/> AVAILABLE</span></div>
-            <p className="panel-description">Submit a structured dataset to the durable data-quality worker. Other natural-language agent tasks are not enabled until the model gateway is integrated.</p>
+            <p className="panel-description">Submit a structured dataset to the durable data-quality worker. The current durable worker executes the supported data-quality job type; natural-language agent execution remains in development.</p>
             <form onSubmit={submitTask}>
               <label className="field-label">TASK DESCRIPTION <span>OPTIONAL CONTEXT</span></label>
               <textarea value={taskText} onChange={e => setTaskText(e.target.value)} rows={2} placeholder="e.g. Profile this dataset, identify duplicates and missing values…"/>
@@ -376,9 +446,9 @@ export default function App() {
         <section className="panel chat-panel">
           <div className="panel-title"><div><span className="section-kicker">PERSISTENT MODEL SESSION</span><h2>Assistant chat</h2></div><div className="model-picker"><label htmlFor="chat-session-select">SESSION</label><select id="chat-session-select" value={currentChatSessionId ?? ""} onChange={e => setCurrentChatSessionId(e.target.value || null)}><option value="">New session</option>{chatSessions.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><button className="secondary-button" type="button" onClick={() => void createChatSession()}><Plus size={14}/> New chat</button><label htmlFor="model-select">MODEL</label><select id="model-select" value={selectedModel} onChange={e => setSelectedModel(e.target.value)}><option value="">Select installed model</option>{models.map(model => <option key={model.name} value={model.name}>{model.name}</option>)}</select><button className="icon-button" onClick={() => void loadModels()} aria-label="Refresh installed models"><RefreshCw size={15}/></button></div></div>
           {!models.length ? <EmptyState icon={<Bot/>} title="No Ollama model available" body="Start the optional models profile and install a model. The UI will not simulate a response while the provider is offline."/> :
-            <div className="chat-thread">{chatMessages.length ? chatMessages.map((message,index) => <div className={`chat-message ${message.role}`} key={message.id ?? index}><span>{message.role==="user"?"YOU":"TIMELORE"}</span><p>{message.content}</p></div>) : <EmptyState icon={<MessageSquare/>} title="Start a conversation" body="Choose an installed local model and send a prompt. Responses are generated by Ollama, not canned demo text."/>}{chatBusy && <div className="chat-message assistant pending"><span>TIMELORE</span><p>Waiting for model response…</p></div>}</div>}
+            <div className="chat-thread">{chatMessages.length ? chatMessages.map((message,index) => <div className={`chat-message ${message.role}`} key={message.id ?? index}><span>{message.role==="user"?"YOU":"TIMELORE"}</span><p>{message.content}</p></div>) : <EmptyState icon={<MessageSquare/>} title="Start a conversation" body="Choose an installed local model and send a prompt. Responses are generated by Ollama, not canned demo text."/>}</div>}
           <form className="chat-composer" onSubmit={sendChat}><textarea value={chatInput} onChange={e=>setChatInput(e.target.value)} rows={2} maxLength={8000} placeholder={models.length?"Ask your local model…":"Install a model to enable chat."} disabled={!models.length || chatBusy}/><button disabled={!models.length || !chatInput.trim() || chatBusy}><Send size={15}/>{chatBusy?"Generating…":"Send"}</button></form>
-          <div className="chat-foot"><span><i/> {models.length} installed model{models.length===1?"":"s"}</span><span>MAX OUTPUT 2,048 TOKENS · PERSISTED HISTORY</span></div>
+          <div className="chat-foot"><span><i/> {models.length} installed model{models.length===1?"":"s"}</span><span>MAX OUTPUT 2,048 TOKENS · LIVE STREAM · PERSISTED HISTORY</span></div>
         </section>
       </section>}
       {activeNav === "agents" && <section className="view">
@@ -392,7 +462,7 @@ export default function App() {
         <div className="runs-layout"><section className="panel all-runs"><div className="panel-title"><div><span className="section-kicker">JOB HISTORY</span><h2>Tracked jobs</h2></div><span className="muted-count">{jobs.length} stored</span></div>{jobs.length ? jobs.map(job => <button className={selected?.id===job.id ? "run-row selected" : "run-row"} key={job.id} onClick={() => setSelectedJob(job.id)}><span className={`run-dot ${statusTone(job.status)}`}/><span className="run-info"><strong>Data quality · {job.id.slice(0,8)}</strong><small>{new Date(job.created_at).toLocaleString()}</small></span><Status status={job.status}/></button>) : <EmptyState icon={<Clock3/>} title="No jobs yet" body="Create a workspace and submit a data-quality task to start."/>}</section>
           <section className="panel job-detail">{selected ? <><div className="panel-title"><div><span className="section-kicker">RUN INSPECTOR</span><h2>{selected.id.slice(0,13)}…</h2></div><Status status={selected.status}/></div><div className="job-progress"><div><span>PROGRESS</span><strong>{selected.progress}%</strong></div><div className="progress-track"><i style={{width:`${selected.progress}%`}}/></div></div><div className="detail-grid"><Detail label="JOB TYPE" value={selected.job_type}/><Detail label="ATTEMPT" value={`${selected.attempt_count} / ${selected.max_attempts}`}/><Detail label="CREATED" value={new Date(selected.created_at).toLocaleString()}/><Detail label="COMPLETED" value={selected.completed_at ? new Date(selected.completed_at).toLocaleString() : "—"}/></div>{selected.error_message && <div className="job-error"><CircleAlert size={15}/><span>{selected.error_code}: {selected.error_message}</span></div>}{selected.result && <div className="result-block"><div className="field-head"><strong>WORKER RESULT</strong><button className="text-button" onClick={() => navigator.clipboard.writeText(JSON.stringify(selected.result,null,2))}>Copy JSON</button></div><pre>{JSON.stringify(selected.result,null,2)}</pre></div>}{["queued","running"].includes(selected.status) && <button className="cancel-button" onClick={() => void cancelJob(selected)}><Square size={14}/> Request cancellation</button>}</> : <EmptyState icon={<FileCode2/>} title="Select a run" body="Choose a task from the history to inspect its status, output, or errors."/>}</section></div>
       </section>}
-      <footer className="main-footer"><span>TIMELORE AI SYSTEM <b>·</b> PHASE 1 WORKBENCH</span><span><TerminalSquare size={13}/> CONNECTED TO LIVE API</span></footer>
+      <footer className="main-footer"><span>TIMELORE AI SYSTEM <b>·</b> STREAMING AGENT WORKSPACE</span><span><TerminalSquare size={13}/> CONNECTED TO LIVE API</span></footer>
     </main>
   </div>;
 }
