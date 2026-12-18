@@ -1,88 +1,272 @@
-import { useEffect, useState } from "react";
-import type { ReactNode } from "react";
-import { Activity, Bot, Boxes, CheckCircle2, Database, FileSpreadsheet, Gauge, RefreshCw, Server, UploadCloud } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import {
+  Activity, ArrowDownToLine, Bot, Check, ChevronDown, CircleAlert, CircleCheck,
+  Clock3, Command, Database, FileCode2, FolderKanban, LayoutDashboard, LogOut,
+  Menu, MessageSquare, Play, Plus, RefreshCw, Send, ShieldCheck, Square,
+  TerminalSquare, Workflow, X,
+} from "lucide-react";
 
+type User = { id: string; email: string; display_name: string; role: string };
+type Session = { access_token: string; refresh_token: string; expires_in: number; user: User };
 type Agent = { id: string; name: string; domain: string; status: "implemented" | "planned" };
 type Registry = { total: number; implemented: number; agents: Agent[] };
-type Profile = { rows: number; columns: number; duplicate_rows: number; memory_bytes: number; fields: Array<{name:string;dtype:string;missing_pct:number}> };
-type UploadResult = { workspace_id: string; filename: string; profile: Profile };
-const controlUrl = import.meta.env.VITE_CONTROL_API_URL ?? "http://localhost:3000";
-const aiUrl = import.meta.env.VITE_AI_API_URL ?? "http://localhost:8001";
+type Project = { id: string; name: string; status: string };
+type Job = {
+  id: string; project_id: string; job_type: string; status: string;
+  payload: Record<string, unknown>; result: Record<string, unknown> | null;
+  error_code: string | null; error_message: string | null; attempt_count: number;
+  max_attempts: number; progress: number; created_at: string; updated_at: string;
+  started_at: string | null; completed_at: string | null;
+};
+type Notice = { kind: "error" | "success" | "info"; text: string };
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+const apiBase = (import.meta.env.VITE_CONTROL_API_URL ?? "http://localhost:3000").replace(/\/$/, "");
+const refreshKey = "timelore.refresh-token";
+const navItems = [
+  { id: "workspace", label: "Workspace", icon: LayoutDashboard },
+  { id: "agents", label: "Agent registry", icon: Bot },
+  { id: "runs", label: "Task runs", icon: Activity },
+] as const;
+
+async function api<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
+  const response = await fetch(`${apiBase}${path}`, { ...init, headers });
+  if (response.status === 204) return undefined as T;
+  const raw = await response.text();
+  let data: unknown = null;
+  if (raw) { try { data = JSON.parse(raw); } catch { data = { detail: raw }; } }
   if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { message?: string; detail?: string } | null;
-    throw new Error(payload?.detail ?? payload?.message ?? `Request failed (${response.status})`);
+    const body = data as { detail?: string; message?: string };
+    throw new Error(body?.detail ?? body?.message ?? `Request failed (${response.status})`);
   }
-  return response.json() as Promise<T>;
+  return data as T;
+}
+
+function statusTone(status: string) {
+  if (["completed", "succeeded"].includes(status)) return "good";
+  if (["failed", "cancelled"].includes(status)) return "bad";
+  if (["running"].includes(status)) return "live";
+  return "queued";
 }
 
 export default function App() {
+  const [token, setToken] = useState("");
+  const [user, setUser] = useState<User | null>(null);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
   const [registry, setRegistry] = useState<Registry | null>(null);
-  const [dataset, setDataset] = useState<UploadResult | null>(null);
-  const [message, setMessage] = useState("Select a CSV or XLSX file to begin.");
+  const [project, setProject] = useState<Project | null>(null);
+  const [projectName, setProjectName] = useState("My first workspace");
+  const [taskText, setTaskText] = useState("");
+  const [taskRows, setTaskRows] = useState('[{"name":"Ada","score":92},{"name":"Linus","score":88},{"name":"Ada","score":92}]');
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [selectedJob, setSelectedJob] = useState<string | null>(null);
+  const [activeNav, setActiveNav] = useState<(typeof navItems)[number]["id"]>("workspace");
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function loadRegistry() {
-    try { setRegistry(await request<Registry>(`${controlUrl}/api/agents`)); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not load agent registry"); }
-  }
-  useEffect(() => { void loadRegistry(); }, []);
-  async function upload(file?: File) {
-    if (!file) return;
-    setBusy(true); setError(""); setMessage("Uploading and profiling dataset…");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const selected = jobs.find(job => job.id === selectedJob) ?? jobs[0] ?? null;
+  const implementedAgents = registry?.agents.filter(agent => agent.status === "implemented") ?? [];
+
+  const applySession = useCallback((session: Session) => {
+    setToken(session.access_token);
+    setUser(session.user);
+    sessionStorage.setItem(refreshKey, session.refresh_token);
+  }, []);
+
+  const refreshSession = useCallback(async () => {
+    const refreshToken = sessionStorage.getItem(refreshKey);
+    if (!refreshToken) { setAuthReady(true); return; }
     try {
-      const form = new FormData(); form.append("file", file);
-      const result = await request<UploadResult>(`${aiUrl}/legacy/api/upload`, { method: "POST", body: form });
-      setDataset(result); setMessage(`Profile ready · ${result.filename}`);
-    } catch (e) { setError(e instanceof Error ? e.message : "Upload failed"); setMessage("Upload failed"); }
-    finally { setBusy(false); }
-  }
-  async function runAction(path: string, method = "POST") {
-    if (!dataset) return;
-    setBusy(true); setError("");
+      const session = await api<Session>("/api/auth/refresh", undefined, {
+        method: "POST", body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      applySession(session);
+    } catch {
+      sessionStorage.removeItem(refreshKey);
+      setToken(""); setUser(null);
+    } finally { setAuthReady(true); }
+  }, [applySession]);
+
+  useEffect(() => { void refreshSession(); }, [refreshSession]);
+
+  const loadRegistry = useCallback(async () => {
     try {
-      await request<Record<string, unknown>>(`${aiUrl}/legacy/api/workspaces/${dataset.workspace_id}/${path}`, { method });
-      setMessage(`${path} completed`);
-    } catch (e) { setError(e instanceof Error ? e.message : "Operation failed"); }
-    finally { setBusy(false); }
+      const data = await api<Registry>("/api/agents");
+      setRegistry(data);
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Agent registry unavailable." });
+    }
+  }, []);
+
+  useEffect(() => { if (token) void loadRegistry(); }, [token, loadRegistry]);
+
+  const rememberJob = useCallback((job: Job) => {
+    setJobs(current => [job, ...current.filter(item => item.id !== job.id)].slice(0, 20));
+    setSelectedJob(job.id);
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    const refreshJobs = async () => {
+      const ids = jobs.map(job => job.id);
+      if (!ids.length) return;
+      const updates = await Promise.all(ids.map(async id => {
+        try { return await api<Job>(`/api/jobs/${encodeURIComponent(id)}`, token); }
+        catch { return null; }
+      }));
+      setJobs(current => {
+        const byId = new Map(updates.filter(Boolean).map(job => [job!.id, job!]));
+        return current.map(job => byId.get(job.id) ?? job);
+      });
+    };
+    const timer = window.setInterval(() => { void refreshJobs(); }, 4000);
+    return () => window.clearInterval(timer);
+  }, [token, jobs.map(job => job.id).join("|")]);
+
+  async function submitAuth(event: FormEvent) {
+    event.preventDefault(); setAuthBusy(true); setNotice(null);
+    try {
+      const body = authMode === "register"
+        ? { email: authEmail, password: authPassword, display_name: displayName }
+        : { email: authEmail, password: authPassword };
+      const session = await api<Session>(`/api/auth/${authMode}`, undefined, { method: "POST", body: JSON.stringify(body) });
+      applySession(session);
+      setAuthPassword("");
+      setNotice({ kind: "success", text: authMode === "register" ? "Account created and signed in." : "Signed in successfully." });
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Authentication failed." });
+    } finally { setAuthBusy(false); setAuthReady(true); }
   }
-  const profile = dataset?.profile;
-  const percent = registry ? Math.round(registry.implemented / Math.max(registry.total, 1) * 100) : 0;
-  return <div className="shell">
-    <header className="topbar"><div className="brand"><div className="brand-mark"><Boxes size={20}/></div><div><strong>CORTEXX</strong><span>AI WORKFORCE</span></div></div><div className="system-state"><i/> SYSTEM OVERVIEW <span>PHASE 1 MIGRATION</span></div></header>
-    <main>
-      <section className="hero"><div className="eyebrow">DATA OPERATIONS PLATFORM <span>·</span> 0.2.0</div><h1>From raw data<br/><em>to reliable intelligence.</em></h1><p>One workspace for data ingestion, quality, analytics and specialist-agent workflows. Deterministic processing remains available without an LLM.</p></section>
-      {error && <div className="error"><strong>Connection notice</strong><span>{error}</span></div>}
-      <section className="metrics">
-        <Metric icon={<Bot/>} label="AGENT CATALOG" value={registry ? String(registry.total).padStart(2,"0") : "—"} detail="Specialist definitions"/>
-        <Metric icon={<CheckCircle2/>} label="IMPLEMENTED" value={registry ? String(registry.implemented).padStart(2,"0") : "—"} detail={`${percent}% of catalog`}/>
-        <Metric icon={<Database/>} label="DATA ENGINE" value="FASTAPI" detail="Compatibility facade"/>
-        <Metric icon={<Gauge/>} label="EXECUTION MODE" value="HYBRID" detail="Rules + optional local AI"/>
-      </section>
-      <div className="workspace-grid">
-        <section className="panel intake">
-          <div className="panel-head"><div><span className="step">01 / INGESTION</span><h2>Dataset workspace</h2></div><FileSpreadsheet/></div>
-          <label className="dropzone"><UploadCloud size={30}/><strong>Choose a dataset</strong><span>CSV · XLSX · XLSM · Maximum 20 MB</span><input type="file" accept=".csv,.xlsx,.xlsm" disabled={busy} onChange={e => void upload(e.target.files?.[0])}/></label>
-          <div className="status-line"><Activity size={15}/>{busy ? "PROCESSING" : "READY"} <span>{message}</span></div>
-          {profile && <><div className="dataset-title"><div><small>ACTIVE WORKSPACE</small><strong>{dataset?.filename}</strong></div><span className="status-chip">PROFILED</span></div>
-            <div className="dataset-stats"><MiniStat label="ROWS" value={profile.rows.toLocaleString()}/><MiniStat label="COLUMNS" value={profile.columns}/><MiniStat label="DUPLICATES" value={profile.duplicate_rows}/><MiniStat label="MEMORY" value={`${(profile.memory_bytes/1024).toFixed(1)} KB`}/></div>
-            <div className="actions"><button disabled={busy} onClick={() => void runAction("clean")}>Clean data</button><button className="subtle" disabled={busy} onClick={() => void runAction("database")}>Build SQLite</button><button className="subtle" disabled={busy} onClick={() => void runAction("analytics","GET")}>Analytics</button><a className="button-link" href={`${aiUrl}/legacy/api/workspaces/${dataset?.workspace_id}/download/bundle`} target="_blank" rel="noreferrer">Export ZIP</a></div>
-            <div className="schema"><h3>SCHEMA & QUALITY</h3>{profile.fields.slice(0,8).map(field => <div className="schema-row" key={field.name}><strong>{field.name}</strong><span>{field.dtype}</span><span>{field.missing_pct}% missing</span></div>)}</div></>}
-          <p className="fineprint">Temporary processing workspace. Do not upload confidential or regulated data. Uploaded scripts and SQL are never executed.</p>
-        </section>
-        <section className="panel agents">
-          <div className="panel-head"><div><span className="step">02 / WORKFORCE</span><h2>Specialist agents</h2></div><Bot/></div>
-          <div className="agent-summary"><strong>{registry?.implemented ?? "—"}<small> / {registry?.total ?? "20"}</small></strong><span>capabilities implemented in current MVP</span></div>
-          <div className="progress"><i style={{width:`${percent}%`}}/></div>
-          <div className="agent-list">{(registry?.agents ?? []).map(agent => <div className="agent-row" key={agent.id}><span className="agent-id">{agent.id}</span><div><strong>{agent.name}</strong><small>{agent.domain}</small></div><span className={`agent-status ${agent.status}`}>{agent.status}</span></div>)}</div>
-          <button className="refresh" onClick={() => void loadRegistry()}><RefreshCw size={14}/> Refresh registry</button>
-        </section>
-      </div>
-      <footer><span>CORTEXX AI WORKFORCE</span><span><Server size={13}/> MODULAR SERVICE ARCHITECTURE</span></footer>
+
+  async function logout() {
+    const refreshToken = sessionStorage.getItem(refreshKey);
+    try {
+      if (refreshToken) await api("/api/auth/logout", undefined, { method: "POST", body: JSON.stringify({ refresh_token: refreshToken }) });
+    } catch { /* Local credentials are cleared even if the API is unavailable. */ }
+    sessionStorage.removeItem(refreshKey); setToken(""); setUser(null); setProject(null); setJobs([]);
+  }
+
+  async function createProject(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setNotice(null);
+    try {
+      const created = await api<Project>("/api/projects", token, { method: "POST", body: JSON.stringify({ name: projectName.trim() }) });
+      setProject(created);
+      setNotice({ kind: "success", text: `Workspace “${created.name}” created in PostgreSQL.` });
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Workspace creation failed." });
+    } finally { setBusy(false); }
+  }
+
+  async function submitTask(event: FormEvent) {
+    event.preventDefault();
+    if (!project) { setNotice({ kind: "error", text: "Create a workspace before submitting a task." }); return; }
+    setBusy(true); setNotice(null);
+    try {
+      const records = JSON.parse(taskRows) as unknown;
+      if (!Array.isArray(records) || records.length === 0 || records.some(row => row === null || Array.isArray(row) || typeof row !== "object")) {
+        throw new Error("Input must be a non-empty JSON array of objects.");
+      }
+      const idempotencyKey = crypto.randomUUID();
+      const job = await api<Job>(`/api/projects/${encodeURIComponent(project.id)}/jobs`, token, {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify({ job_type: "data_quality", payload: { records, source_name: "timelore-workbench.json" }, max_attempts: 3 }),
+      });
+      rememberJob(job);
+      setTaskText("");
+      setNotice({ kind: "success", text: "Data-quality job accepted and persisted. Worker execution is tracked below." });
+      setActiveNav("runs");
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Task submission failed." });
+    } finally { setBusy(false); }
+  }
+
+  async function cancelJob(job: Job) {
+    try {
+      const updated = await api<Job>(`/api/jobs/${encodeURIComponent(job.id)}`, token, { method: "DELETE" });
+      rememberJob(updated);
+      setNotice({ kind: "info", text: "Cancellation request sent to the durable job service." });
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not cancel task." });
+    }
+  }
+
+  if (!authReady) return <div className="boot-screen"><div className="brand-symbol"><Command/></div><span>RESTORING SECURE SESSION</span></div>;
+  if (!user || !token) return <AuthScreen mode={authMode} setMode={setAuthMode} email={authEmail} setEmail={setAuthEmail} password={authPassword} setPassword={setAuthPassword} displayName={displayName} setDisplayName={setDisplayName} busy={authBusy} notice={notice} onSubmit={submitAuth}/>;
+
+  return <div className="app-shell">
+    <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
+      <div className="brand-lockup"><div className="brand-symbol"><Command size={19}/></div><div><strong>TIMELORE</strong><small>AI SYSTEM</small></div><button className="mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Close navigation"><X size={17}/></button></div>
+      <div className="workspace-switch"><span className="switch-icon"><FolderKanban size={15}/></span><div><small>ACTIVE WORKSPACE</small><strong>{project?.name ?? "No workspace selected"}</strong></div><ChevronDown size={14}/></div>
+      <div className="nav-caption">WORKSPACE</div>
+      <nav>{navItems.map(item => <button key={item.id} className={activeNav === item.id ? "nav-item active" : "nav-item"} onClick={() => { setActiveNav(item.id); setSidebarOpen(false); }}><item.icon size={17}/>{item.label}{item.id === "runs" && jobs.length > 0 && <span className="nav-count">{jobs.length}</span>}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="connection-state"><i/> API CONNECTION <span>AUTHENTICATED</span></div><div className="user-card"><div className="avatar">{(user.display_name || user.email).slice(0,1).toUpperCase()}</div><div className="user-meta"><strong>{user.display_name || user.email}</strong><small>{user.role} · {user.email}</small></div><button onClick={() => void logout()} aria-label="Sign out"><LogOut size={16}/></button></div></div>
+    </aside>
+    {sidebarOpen && <button className="mobile-scrim" onClick={() => setSidebarOpen(false)} aria-label="Close navigation"/>}
+    <main className="main-area">
+      <header className="workspace-topbar"><button className="mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open navigation"><Menu/></button><div className="breadcrumbs"><span>TIMELORE</span><b>/</b><strong>{navItems.find(item => item.id === activeNav)?.label}</strong></div><div className="topbar-right"><span className="online-pill"><i/> SERVICES CONNECTED</span><button className="icon-button" onClick={() => void loadRegistry()} aria-label="Refresh services"><RefreshCw size={16}/></button></div></header>
+      {notice && <div className={`notice ${notice.kind}`}>{notice.kind === "error" ? <CircleAlert size={16}/> : <CircleCheck size={16}/>}<span>{notice.text}</span><button onClick={() => setNotice(null)} aria-label="Dismiss notice"><X size={14}/></button></div>}
+      {activeNav === "workspace" && <section className="view">
+        <div className="view-heading"><div><div className="eyebrow">AGENTIC DEVELOPMENT ENVIRONMENT <span>·</span> PHASE 1</div><h1>What are we <em>building today?</em></h1><p>Plan work, dispatch supported jobs, and inspect real execution state from one workspace.</p></div><div className="heading-mark"><Command size={24}/><span>WORKBENCH / 01</span></div></div>
+        <div className="overview-grid">
+          <div className="overview-card"><div className="overview-icon"><Bot/></div><small>REGISTERED AGENTS</small><strong>{registry?.total ?? "—"}</strong><span>{registry ? `${registry.implemented} implemented · ${registry.total-registry.implemented} planned` : "Loading registry…"}</span></div>
+          <div className="overview-card"><div className="overview-icon"><Workflow/></div><small>SUPPORTED JOB TYPES</small><strong>01</strong><span>Data-quality workflow</span></div>
+          <div className="overview-card"><div className="overview-icon"><Database/></div><small>DURABLE TASKS</small><strong>{jobs.length}</strong><span>Tracked in this browser session</span></div>
+          <div className="overview-card"><div className="overview-icon"><ShieldCheck/></div><small>IDENTITY</small><strong>SECURE</strong><span>JWT access · rotating refresh</span></div>
+        </div>
+        {!project ? <form className="create-workspace panel" onSubmit={createProject}>
+          <div className="section-kicker">GET STARTED / 01</div><h2>Create your first workspace</h2><p>Projects are created through the authenticated API and persisted in PostgreSQL.</p>
+          <div className="inline-form"><input value={projectName} onChange={e => setProjectName(e.target.value)} maxLength={200} minLength={1} aria-label="Workspace name" required/><button disabled={busy || !projectName.trim()}><Plus size={16}/> Create workspace</button></div>
+        </form> : <div className="workbench-grid">
+          <section className="panel composer-panel">
+            <div className="panel-title"><div><span className="section-kicker">TASK COMPOSER / 02</span><h2>Dispatch a data task</h2></div><span className="available-tag"><i/> AVAILABLE</span></div>
+            <p className="panel-description">Submit a structured dataset to the durable data-quality worker. Other natural-language agent tasks are not enabled until the model gateway is integrated.</p>
+            <form onSubmit={submitTask}>
+              <label className="field-label">TASK DESCRIPTION <span>OPTIONAL CONTEXT</span></label>
+              <textarea value={taskText} onChange={e => setTaskText(e.target.value)} rows={2} placeholder="e.g. Profile this dataset, identify duplicates and missing values…"/>
+              <div className="field-head"><label className="field-label">INPUT RECORDS <span>JSON ARRAY</span></label><button type="button" className="text-button" onClick={() => setTaskRows('[{"name":"Ada","score":92},{"name":"Linus","score":88},{"name":"Ada","score":92}]')}>Load sample payload</button></div>
+              <textarea className="code-input" value={taskRows} onChange={e => setTaskRows(e.target.value)} rows={7} spellCheck={false} aria-label="JSON records"/>
+              <div className="composer-footer"><span><Database size={14}/> PostgreSQL + Redis Streams</span><button disabled={busy || !taskRows.trim()}><Send size={15}/> {busy ? "Submitting…" : "Submit task"}</button></div>
+            </form>
+          </section>
+          <section className="panel activity-panel">
+            <div className="panel-title"><div><span className="section-kicker">EXECUTION / 03</span><h2>Recent runs</h2></div><button className="icon-button" onClick={() => setActiveNav("runs")} aria-label="View all runs"><ArrowDownToLine size={16}/></button></div>
+            {jobs.length ? <div className="run-list">{jobs.slice(0,5).map(job => <button key={job.id} className="run-row" onClick={() => {setSelectedJob(job.id);setActiveNav("runs");}}><span className={`run-dot ${statusTone(job.status)}`}/><span className="run-info"><strong>Data quality analysis</strong><small>{job.id.slice(0,8)} · {new Date(job.created_at).toLocaleString()}</small></span><Status status={job.status}/></button>)}</div> : <EmptyState icon={<Activity/>} title="No task runs yet" body="Submitted jobs will appear here with live status and results."/>}
+          </section>
+        </div>}
+      </section>}
+      {activeNav === "agents" && <section className="view">
+        <div className="view-heading"><div><div className="eyebrow">CAPABILITY REGISTRY</div><h1>Specialist <em>agents</em></h1><p>Registry status is read from the running AI service; planned roles are not presented as executable.</p></div></div>
+        <div className="registry-summary"><strong>{registry?.implemented ?? "—"} <small>/ {registry?.total ?? "—"}</small></strong><span>implemented handlers in current registry</span><button onClick={() => void loadRegistry()} className="secondary-button"><RefreshCw size={15}/> Refresh registry</button></div>
+        <div className="agent-grid">{(registry?.agents ?? []).map(agent => <div className="agent-card" key={agent.id}><div className="agent-card-top"><span>{agent.id}</span><Status status={agent.status}/></div><Bot size={21}/><h3>{agent.name}</h3><p>{agent.domain}</p><small>{agent.status === "implemented" ? "Handler registered" : "Planned capability · not executable"}</small></div>)}</div>
+        {!registry && <EmptyState icon={<Bot/>} title="Registry unavailable" body="Check the AI engine and gateway health, then refresh."/>}
+      </section>}
+      {activeNav === "runs" && <section className="view">
+        <div className="view-heading"><div><div className="eyebrow">DURABLE EXECUTION</div><h1>Task <em>runs</em></h1><p>Refreshes job state from the authenticated job API every four seconds.</p></div></div>
+        <div className="runs-layout"><section className="panel all-runs"><div className="panel-title"><div><span className="section-kicker">JOB HISTORY</span><h2>Tracked jobs</h2></div><span className="muted-count">{jobs.length} in this session</span></div>{jobs.length ? jobs.map(job => <button className={selected?.id===job.id ? "run-row selected" : "run-row"} key={job.id} onClick={() => setSelectedJob(job.id)}><span className={`run-dot ${statusTone(job.status)}`}/><span className="run-info"><strong>Data quality · {job.id.slice(0,8)}</strong><small>{new Date(job.created_at).toLocaleString()}</small></span><Status status={job.status}/></button>) : <EmptyState icon={<Clock3/>} title="No jobs in this session" body="Create a workspace and submit a data-quality task to start."/>}</section>
+          <section className="panel job-detail">{selected ? <><div className="panel-title"><div><span className="section-kicker">RUN INSPECTOR</span><h2>{selected.id.slice(0,13)}…</h2></div><Status status={selected.status}/></div><div className="job-progress"><div><span>PROGRESS</span><strong>{selected.progress}%</strong></div><div className="progress-track"><i style={{width:`${selected.progress}%`}}/></div></div><div className="detail-grid"><Detail label="JOB TYPE" value={selected.job_type}/><Detail label="ATTEMPT" value={`${selected.attempt_count} / ${selected.max_attempts}`}/><Detail label="CREATED" value={new Date(selected.created_at).toLocaleString()}/><Detail label="COMPLETED" value={selected.completed_at ? new Date(selected.completed_at).toLocaleString() : "—"}/></div>{selected.error_message && <div className="job-error"><CircleAlert size={15}/><span>{selected.error_code}: {selected.error_message}</span></div>}{selected.result && <div className="result-block"><div className="field-head"><strong>WORKER RESULT</strong><button className="text-button" onClick={() => navigator.clipboard.writeText(JSON.stringify(selected.result,null,2))}>Copy JSON</button></div><pre>{JSON.stringify(selected.result,null,2)}</pre></div>}{["queued","running"].includes(selected.status) && <button className="cancel-button" onClick={() => void cancelJob(selected)}><Square size={14}/> Request cancellation</button>}</> : <EmptyState icon={<FileCode2/>} title="Select a run" body="Choose a task from the history to inspect its status, output, or errors."/>}</section></div>
+      </section>}
+      <footer className="main-footer"><span>TIMELORE AI SYSTEM <b>·</b> PHASE 1 WORKBENCH</span><span><TerminalSquare size={13}/> CONNECTED TO LIVE API</span></footer>
     </main>
   </div>;
 }
-function Metric({icon,label,value,detail}:{icon:ReactNode;label:string;value:string;detail:string}) { return <div className="metric"><div className="metric-icon">{icon}</div><small>{label}</small><strong>{value}</strong><span>{detail}</span></div>; }
-function MiniStat({label,value}:{label:string;value:string|number}) { return <div><small>{label}</small><strong>{value}</strong></div>; }
+
+function AuthScreen({mode,setMode,email,setEmail,password,setPassword,displayName,setDisplayName,busy,notice,onSubmit}:{
+  mode:"login"|"register";setMode:(mode:"login"|"register")=>void;email:string;setEmail:(v:string)=>void;
+  password:string;setPassword:(v:string)=>void;displayName:string;setDisplayName:(v:string)=>void;
+  busy:boolean;notice:Notice|null;onSubmit:(event:FormEvent)=>void;
+}) {
+  return <div className="auth-screen"><div className="auth-glow"/><div className="auth-brand"><div className="brand-symbol"><Command/></div><div><strong>TIMELORE</strong><small>AI SYSTEM</small></div></div><form className="auth-card" onSubmit={onSubmit}><div className="section-kicker">SECURE WORKSPACE ACCESS</div><h1>{mode==="login"?"Welcome back.":"Create your account."}</h1><p>{mode==="login"?"Sign in to open your agentic development environment.":"Your account is secured by the identity service."}</p>{notice && <div className={`notice ${notice.kind}`}>{notice.text}</div>}{mode==="register" && <label>DISPLAY NAME<input value={displayName} onChange={e=>setDisplayName(e.target.value)} maxLength={120} autoComplete="name"/></label>}<label>EMAIL ADDRESS<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required autoComplete="email"/></label><label>PASSWORD<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required minLength={12} maxLength={1024} autoComplete={mode==="login"?"current-password":"new-password"}/><small>Minimum 12 characters.</small></label><button className="auth-submit" disabled={busy}>{busy?"Please wait…":mode==="login"?"Sign in":"Create account"}</button><button type="button" className="auth-switch" onClick={()=>setMode(mode==="login"?"register":"login")}>{mode==="login"?"New to TIMELORE? Create an account":"Already registered? Sign in"}</button></form><div className="auth-foot">IDENTITY SERVICE · JWT ACCESS · ROTATING REFRESH TOKENS</div></div>;
+}
+function Status({status}:{status:string}) { return <span className={`status-badge ${statusTone(status)}`}>{status.replaceAll("_"," ")}</span>; }
+function EmptyState({icon,title,body}:{icon:ReactNode;title:string;body:string}) { return <div className="empty-state"><div>{icon}</div><strong>{title}</strong><p>{body}</p></div>; }
+function Detail({label,value}:{label:string;value:string}) { return <div className="detail-item"><small>{label}</small><strong>{value}</strong></div>; }
