@@ -73,6 +73,13 @@ async def test_durable_job_api_requires_jwt_and_enforces_owner_scope(tmp_path, m
             assert len(fake_redis.messages) == 2
             assert all(message[1]["job_id"] == first.json()["id"] for message in fake_redis.messages)
 
+            history = await client.get("/api/jobs?limit=100", headers=owner_headers)
+            assert history.status_code == 200
+            assert [item["id"] for item in history.json()] == [first.json()["id"]]
+            other_history = await client.get("/api/jobs", headers=other_headers)
+            assert other_history.status_code == 200
+            assert other_history.json() == []
+
             job_id = first.json()["id"]
             forbidden = await client.get(f"/api/jobs/{job_id}", headers=other_headers)
             assert forbidden.status_code == 404
