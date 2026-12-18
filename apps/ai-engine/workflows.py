@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, TypedDict
 
 import pandas as pd
 from langgraph.graph import END, START, StateGraph
+
+MAX_TABLE_COLUMNS = 250
+MAX_TABLE_CELLS = 1_000_000
 
 
 class DataQualityState(TypedDict, total=False):
@@ -26,15 +30,28 @@ def _validate(state: DataQualityState) -> dict[str, Any]:
         raise ValueError("each record must be a non-empty JSON object")
     if len(records) > 10_000:
         raise ValueError("maximum 10000 records per synchronous workflow")
-    if max(len(row) for row in records) > 250:
+    if max(len(row) for row in records) > MAX_TABLE_COLUMNS:
         raise ValueError("maximum 250 fields per record")
     if any(isinstance(value, (dict, list)) for row in records for value in row.values()):
         raise ValueError("nested JSON objects and arrays must be flattened before tabular analysis")
+
+    # Bound the union of columns and dense table allocation before pandas creates it.
+    columns = list(dict.fromkeys(key for row in records for key in row))
+    if len(columns) > MAX_TABLE_COLUMNS:
+        raise ValueError("maximum 250 distinct columns across the dataset")
+    if len(records) * len(columns) > MAX_TABLE_CELLS:
+        raise ValueError("dataset exceeds the 1000000-cell synchronous processing budget")
     return {"invoked_agents": ["A04"]}
 
 
 def _profile(state: DataQualityState) -> dict[str, Any]:
-    frame = pd.DataFrame(state["records"])
+    records = state["records"]
+    columns = list(dict.fromkeys(key for row in records for key in row))
+    # Explicit object dtype prevents pandas from coercing nullable large integers to float64.
+    frame = pd.DataFrame({
+        column: pd.Series([row.get(column) for row in records], dtype=object)
+        for column in columns
+    })
     fields = []
     for column in frame.columns:
         series = frame[column]
@@ -75,8 +92,13 @@ def _clean(state: DataQualityState) -> dict[str, Any]:
     frame = state["dataframe"].copy()
     frame.columns = _normalized_unique_columns(list(frame.columns))
     frame = frame.drop_duplicates()
-    for column in frame.select_dtypes(include=["object"]).columns:
-        frame[column] = frame[column].replace(r"^\s*$", pd.NA, regex=True)
+    for column in frame.columns:
+        if frame[column].dtype == object:
+            frame[column] = frame[column].map(
+                lambda value: pd.NA
+                if isinstance(value, str) and not value.strip()
+                else value
+            )
     records = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
     return {
         "dataframe": frame,
@@ -85,27 +107,66 @@ def _clean(state: DataQualityState) -> dict[str, Any]:
     }
 
 
+def _finite_stat(value: Any) -> float | None:
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
 def _analytics(state: DataQualityState) -> dict[str, Any]:
     frame = state["dataframe"]
     numeric: dict[str, Any] = {}
-    numeric_columns = list(frame.select_dtypes(include="number").columns)
-    all_null_columns = [column for column in frame.columns if frame[column].isna().all()]
+    numeric_columns: list[Any] = []
+    for column in frame.columns:
+        values = frame[column].tolist()
+        non_null = [value for value in values if value is not None and not pd.isna(value)]
+        if non_null and all(
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+            for value in non_null
+        ):
+            numeric_columns.append(column)
+
+    all_null_columns = [
+        column for column in frame.columns
+        if all(value is None or pd.isna(value) for value in frame[column].tolist())
+    ]
     for column in dict.fromkeys([*numeric_columns, *all_null_columns]):
-        series = pd.to_numeric(frame[column], errors="coerce").dropna()
-        numeric[str(column)] = {
-            "count": int(series.count()),
-            "mean": None if series.empty else float(series.mean()),
-            "median": None if series.empty else float(series.median()),
-            "min": None if series.empty else float(series.min()),
-            "max": None if series.empty else float(series.max()),
-            "std": None if series.count() < 2 else float(series.std()),
-        }
+        values = [
+            value for value in frame[column].tolist()
+            if value is not None and not pd.isna(value)
+        ]
+        try:
+            series = pd.to_numeric(pd.Series(values), errors="coerce").dropna()
+            count = int(series.count())
+            numeric[str(column)] = {
+                "count": count,
+                "mean": None if series.empty else _finite_stat(series.mean()),
+                "median": None if series.empty else _finite_stat(series.median()),
+                "min": None if series.empty else _finite_stat(series.min()),
+                "max": None if series.empty else _finite_stat(series.max()),
+                "std": None if count < 2 else _finite_stat(series.std()),
+            }
+        except (OverflowError, TypeError, ValueError):
+            numeric[str(column)] = {
+                "count": len(values),
+                "mean": None,
+                "median": None,
+                "min": None,
+                "max": None,
+                "std": None,
+            }
+
     categories: dict[str, Any] = {}
-    for column in frame.select_dtypes(exclude="number").columns[:12]:
-        categories[str(column)] = {
-            str(key): int(value)
-            for key, value in frame[column].astype("string").fillna("<missing>").value_counts().head(10).items()
-        }
+    for column in frame.columns:
+        if column in numeric_columns:
+            continue
+        if column not in all_null_columns:
+            categories[str(column)] = {
+                str(key): int(value)
+                for key, value in frame[column].astype("string").fillna("<missing>").value_counts().head(10).items()
+            }
     return {
         "analytics": {"numeric_summary": numeric, "top_categories": categories},
         "invoked_agents": [*state.get("invoked_agents", []), "A13"],
