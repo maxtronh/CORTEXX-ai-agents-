@@ -45,3 +45,29 @@ def test_data_quality_graph_preserves_columns_that_normalize_to_same_name():
     assert result["cleaned_records"][1]["order_id"] == 102
     assert result["cleaned_records"][1]["order_id_2"] == 203
     assert result["quality_gate"]["passed"] is True
+
+
+def test_large_integer_is_preserved_when_other_rows_have_nulls():
+    result = run_data_quality_workflow([
+        {"id": 9007199254740993},
+        {"id": None},
+    ])
+    assert result["cleaned_records"][0]["id"] == 9007199254740993
+    assert isinstance(result["cleaned_records"][0]["id"], int)
+
+
+def test_table_budget_rejects_excessive_union_of_columns():
+    records = [{f"field_{index}": index} for index in range(251)]
+    with pytest.raises(ValueError, match="distinct columns"):
+        run_data_quality_workflow(records)
+
+
+def test_non_finite_statistics_are_returned_as_none():
+    result = run_data_quality_workflow([
+        {"x": 1e200},
+        {"x": -1e200},
+    ])
+    stats = result["analytics"]["numeric_summary"]["x"]
+    assert stats["mean"] == 0.0
+    assert stats["std"] is None
+    assert all(value is None or abs(value) != float("inf") for value in stats.values())
