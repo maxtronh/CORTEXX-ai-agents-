@@ -70,6 +70,17 @@ async def create_project(
     return ProjectResponse(id=project.id, name=project.name, status=project.status)
 
 
+@router.get("/projects", response_model=list[ProjectResponse])
+async def list_projects(
+    owner_id: str = Depends(authenticated_user),
+    session=Depends(get_session),
+):
+    result = await session.execute(
+        select(Project).where(Project.owner_id == owner_id).order_by(Project.updated_at.desc()).limit(100)
+    )
+    return result.scalars().all()
+
+
 @router.post("/projects/{project_id}/jobs", response_model=JobResponse, status_code=status.HTTP_202_ACCEPTED)
 async def submit_job(
     project_id: str,
@@ -97,6 +108,22 @@ async def submit_job(
         # The PostgreSQL row is durable; an idempotent client retry republishes its wake-up event.
         raise HTTPException(status_code=503, detail="Job saved but queue dispatch is unavailable; retry with the same Idempotency-Key") from exc
     return JobResponse.model_validate(job)
+
+
+@router.get("/jobs", response_model=list[JobResponse])
+async def list_jobs(
+    limit: int = 50,
+    owner_id: str = Depends(authenticated_user),
+    session=Depends(get_session),
+):
+    bounded_limit = min(max(limit, 1), 100)
+    result = await session.execute(
+        select(Job)
+        .where(Job.owner_id == owner_id)
+        .order_by(Job.created_at.desc())
+        .limit(bounded_limit)
+    )
+    return result.scalars().all()
 
 
 @router.get("/jobs/{job_id}", response_model=JobResponse)
