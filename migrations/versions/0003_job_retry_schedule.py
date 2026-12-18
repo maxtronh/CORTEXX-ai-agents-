@@ -10,9 +10,11 @@ depends_on = None
 
 def upgrade() -> None:
     op.add_column("jobs", sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column("jobs", sa.Column("dead_letter_published_at", sa.DateTime(timezone=True), nullable=True))
     op.create_index("ix_jobs_status_next_attempt", "jobs", ["status", "next_attempt_at"])
 
 
 def downgrade() -> None:
     op.drop_index("ix_jobs_status_next_attempt", table_name="jobs")
+    op.drop_column("jobs", "dead_letter_published_at")
     op.drop_column("jobs", "next_attempt_at")
