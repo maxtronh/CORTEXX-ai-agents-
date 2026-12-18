@@ -164,3 +164,88 @@ async def test_retry_backoff_defers_claim_until_scheduled_time():
             assert second.attempt_count == 2
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_terminal_transition_honors_cancellation_atomically():
+    engine = make_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        factory = make_session_factory(engine)
+        async with factory() as session:
+            project = await ProjectRepository(session).create(owner_id="user-a", name="atomic-cancel")
+            repo = JobRepository(session)
+            job = await repo.create(
+                project_id=project.id, owner_id="user-a", job_type="data_quality",
+                idempotency_key="atomic-cancel-1",
+            )
+            claimed = await repo.claim_next(worker_id="worker-a", job_id=job.id)
+            assert claimed is not None
+            requested = await repo.request_cancel(job_id=job.id, owner_id="user-a")
+            assert requested and requested.status == "running"
+            terminal = await repo.finish(
+                job_id=job.id, lease_token=claimed.lease_token,
+                result_payload={"sensitive": "must-not-be-published"},
+            )
+            assert terminal == "cancelled"
+            stored = await repo.get_owned(job_id=job.id, owner_id="user-a")
+            assert stored.status == "cancelled"
+            assert stored.result is None
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_dead_letter_outbox_tracks_terminal_failures_until_published():
+    engine = make_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        factory = make_session_factory(engine)
+        async with factory() as session:
+            project = await ProjectRepository(session).create(owner_id="user-a", name="dead-letter-outbox")
+            repo = JobRepository(session)
+            job = await repo.create(
+                project_id=project.id, owner_id="user-a", job_type="unknown",
+                idempotency_key="dead-letter-outbox-1", max_attempts=1,
+            )
+            claimed = await repo.claim_next(worker_id="worker-a", job_id=job.id)
+            assert claimed is not None
+            assert await repo.fail(
+                job_id=job.id, lease_token=claimed.lease_token,
+                error_code="UNSUPPORTED_JOB", error_message="safe failure",
+            )
+            pending = await repo.list_dead_letter_candidates()
+            assert [item.id for item in pending] == [job.id]
+            assert await repo.mark_dead_letter_published(job_id=job.id)
+            assert await repo.list_dead_letter_candidates() == []
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_expired_final_lease_is_added_to_dead_letter_outbox():
+    engine = make_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        factory = make_session_factory(engine)
+        async with factory() as session:
+            project = await ProjectRepository(session).create(owner_id="user-a", name="expired-dead-letter")
+            repo = JobRepository(session)
+            job = await repo.create(
+                project_id=project.id, owner_id="user-a", job_type="data_quality",
+                idempotency_key="expired-dead-letter-1", max_attempts=1,
+            )
+            claimed = await repo.claim_next(worker_id="worker-a", job_id=job.id, lease_seconds=5)
+            assert claimed is not None
+            await session.execute(
+                update(Job).where(Job.id == job.id).values(lease_expires_at=utcnow() - timedelta(seconds=1))
+            )
+            await session.commit()
+            assert await repo.claim_next(worker_id="worker-b") is None
+            pending = await repo.list_dead_letter_candidates()
+            assert [item.error_code for item in pending] == ["LEASE_EXPIRED"]
+    finally:
+        await engine.dispose()
