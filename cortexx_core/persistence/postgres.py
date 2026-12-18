@@ -277,7 +277,7 @@ class JobRepository:
             update(Job).where(
                 Job.id == job_id, Job.status == "running",
                 Job.lease_token == lease_token, Job.lease_expires_at > now,
-            ).values(
+            ).execution_options(synchronize_session=False).values(
                 status=case((cancelled, "cancelled"), else_="completed"),
                 progress=case((cancelled, Job.progress), else_=100),
                 error_code=case((cancelled, "CANCELLED"), else_=None),
@@ -292,9 +292,8 @@ class JobRepository:
         terminal_status = result.scalar_one_or_none()
         if terminal_status == "completed":
             await self.session.execute(
-                update(Job).where(Job.id == job_id, Job.status == "completed").values(
-                    result=result_payload,
-                )
+                update(Job).where(Job.id == job_id, Job.status == "completed")
+                .execution_options(synchronize_session=False).values(result=result_payload)
             )
         await self.session.commit()
         return terminal_status
