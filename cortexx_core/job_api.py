@@ -8,6 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from cortexx_core.api_auth import authenticated_user
 from cortexx_core.persistence.postgres import JobRepository, ProjectRepository
+from cortexx_core.persistence.redis_adapters import QueueAdapter
+from redis.exceptions import RedisError
 
 router = APIRouter(prefix="/api", tags=["durable-jobs"])
 
@@ -71,6 +73,7 @@ async def create_project(
 async def submit_job(
     project_id: str,
     body: JobCreate,
+    request: Request,
     idempotency_key: str = Header(..., alias="Idempotency-Key", min_length=1, max_length=200),
     owner_id: str = Depends(authenticated_user),
     session=Depends(get_session),
@@ -87,6 +90,11 @@ async def submit_job(
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail="Project not found") from exc
+    try:
+        await QueueAdapter(request.app.state.redis).enqueue(job_id=job.id, job_type=job.job_type)
+    except RedisError as exc:
+        # The PostgreSQL row is durable; an idempotent client retry republishes its wake-up event.
+        raise HTTPException(status_code=503, detail="Job saved but queue dispatch is unavailable; retry with the same Idempotency-Key") from exc
     return JobResponse.model_validate(job)
 
 
