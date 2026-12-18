@@ -145,14 +145,17 @@ async def append_message(
     item = result.scalar_one_or_none()
     if item is None:
         raise HTTPException(status_code=404, detail="Session not found")
+    content = body.content.strip()
+    if not content:
+        raise HTTPException(status_code=422, detail="Message content must not be blank")
     message = WorkbenchMessage(
         id=str(uuid4()), session_id=session_id, owner_id=owner_id,
-        role=body.role, content=body.content, metadata_json=body.metadata_json,
+        role=body.role, content=content, metadata_json=body.metadata_json,
     )
     session.add(message)
     item.updated_at = utcnow()
     if body.role == "user" and item.title == "New chat":
-        item.title = body.content.strip().splitlines()[0][:200] or "New chat"
+        item.title = content.splitlines()[0][:200] or "New chat"
     await session.commit()
     await session.refresh(message)
     return message
