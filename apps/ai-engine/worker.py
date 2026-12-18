@@ -51,8 +51,8 @@ async def process_job(
             async with session_factory() as heartbeat_session:
                 repo = JobRepository(heartbeat_session)
                 if await repo.is_cancel_requested(job_id=job.id, lease_token=job.lease_token):
+                    # Keep the lease alive until the current non-interruptible workflow returns.
                     logger.info("Cancellation requested for job %s", job.id)
-                    return
                 if not await repo.heartbeat(
                     job_id=job.id, lease_token=job.lease_token,
                     lease_seconds=LEASE_SECONDS, progress=10,
