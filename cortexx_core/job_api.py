@@ -5,9 +5,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 
 from cortexx_core.api_auth import authenticated_user
-from cortexx_core.persistence.postgres import JobRepository, ProjectRepository
+from cortexx_core.persistence.postgres import Job, JobRepository, ProjectRepository
 from cortexx_core.persistence.redis_adapters import QueueAdapter
 from redis.exceptions import RedisError
 
@@ -97,6 +98,22 @@ async def submit_job(
         # The PostgreSQL row is durable; an idempotent client retry republishes its wake-up event.
         raise HTTPException(status_code=503, detail="Job saved but queue dispatch is unavailable; retry with the same Idempotency-Key") from exc
     return JobResponse.model_validate(job)
+
+
+@router.get("/jobs", response_model=list[JobResponse])
+async def list_jobs(
+    limit: int = 50,
+    owner_id: str = Depends(authenticated_user),
+    session=Depends(get_session),
+):
+    bounded_limit = min(max(limit, 1), 100)
+    result = await session.execute(
+        select(Job)
+        .where(Job.owner_id == owner_id)
+        .order_by(Job.created_at.desc())
+        .limit(bounded_limit)
+    )
+    return result.scalars().all()
 
 
 @router.get("/jobs/{job_id}", response_model=JobResponse)
