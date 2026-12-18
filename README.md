@@ -131,3 +131,8 @@ Authenticated workbench APIs persist sessions and messages in PostgreSQL:
 - `GET /api/projects` and `GET /api/jobs` restore owner-scoped workspace and task history.
 
 Session and message queries enforce account ownership. Chat history is restored after signing in; assistant messages are saved only after a successful Ollama response. Model streaming and remote providers remain follow-up work.
+
+
+### Streaming local-model chat
+
+The workbench uses `POST /api/models/chat/stream` to receive newline-delimited JSON token events from Ollama. The NestJS gateway forwards the response stream without buffering. Assistant text is persisted to the active PostgreSQL session only after the provider emits a successful completion event; interrupted or failed streams are not saved as completed assistant messages.
