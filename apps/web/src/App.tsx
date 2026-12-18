@@ -69,7 +69,9 @@ export default function App() {
   const [registry, setRegistry] = useState<Registry | null>(null);
   const [models, setModels] = useState<Model[]>([]);
   const [selectedModel, setSelectedModel] = useState("");
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);\n  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);\n  const [currentChatSessionId, setCurrentChatSessionId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
+  const [currentChatSessionId, setCurrentChatSessionId] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
   const [project, setProject] = useState<Project | null>(null);
@@ -247,23 +249,59 @@ export default function App() {
     } finally { setBusy(false); }
   }
 
+  async function createChatSession() {
+    try {
+      const created = await api<ChatSession>("/api/workbench/sessions", token, {
+        method: "POST",
+        body: JSON.stringify({ title: "New chat", project_id: project?.id ?? null }),
+      });
+      setChatSessions(current => [created, ...current.filter(item => item.id !== created.id)]);
+      setCurrentChatSessionId(created.id);
+      setChatMessages([]);
+      setActiveNav("chat");
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not create chat session." });
+    }
+  }
+
   async function sendChat(event: FormEvent) {
     event.preventDefault();
     const prompt = chatInput.trim();
     if (!prompt || !selectedModel || chatBusy) return;
-    const outgoing = [...chatMessages, { role: "user" as const, content: prompt }].slice(-20);
-    setChatMessages(outgoing);
     setChatInput("");
     setChatBusy(true);
     setNotice(null);
     try {
+      let sessionId = currentChatSessionId;
+      if (!sessionId) {
+        const created = await api<ChatSession>("/api/workbench/sessions", token, {
+          method: "POST",
+          body: JSON.stringify({ title: "New chat", project_id: project?.id ?? null }),
+        });
+        sessionId = created.id;
+        setChatSessions(current => [created, ...current]);
+        setCurrentChatSessionId(created.id);
+      }
+      const outgoing = [...chatMessages, { role: "user" as const, content: prompt }].slice(-20);
+      const savedUserMessage = await api<ChatMessage>(
+        `/api/workbench/sessions/${encodeURIComponent(sessionId)}/messages`,
+        token,
+        { method: "POST", body: JSON.stringify({ role: "user", content: prompt }) },
+      );
+      setChatMessages(current => [...current, savedUserMessage].slice(-40));
       const response = await api<{ model: string; message: ChatMessage }>("/api/models/chat", token, {
         method: "POST",
         body: JSON.stringify({ model: selectedModel, messages: outgoing.slice(-16), temperature: 0.2, num_predict: 1024 }),
       });
-      setChatMessages(current => [...current, response.message].slice(-40));
+      const savedAssistantMessage = await api<ChatMessage>(
+        `/api/workbench/sessions/${encodeURIComponent(sessionId)}/messages`,
+        token,
+        { method: "POST", body: JSON.stringify({ role: "assistant", content: response.message.content }) },
+      );
+      setChatMessages(current => [...current, savedAssistantMessage].slice(-40));
+      await loadChatSessions();
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Model request failed." });
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Model request failed. Your user message remains saved in this session." });
     } finally {
       setChatBusy(false);
     }
