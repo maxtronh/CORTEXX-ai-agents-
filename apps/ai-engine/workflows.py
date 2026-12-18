@@ -35,7 +35,6 @@ def _validate(state: DataQualityState) -> dict[str, Any]:
     if any(isinstance(value, (dict, list)) for row in records for value in row.values()):
         raise ValueError("nested JSON objects and arrays must be flattened before tabular analysis")
 
-    # Bound the union of columns and dense table allocation before pandas creates it.
     columns = list(dict.fromkeys(key for row in records for key in row))
     if len(columns) > MAX_TABLE_COLUMNS:
         raise ValueError("maximum 250 distinct columns across the dataset")
@@ -47,7 +46,6 @@ def _validate(state: DataQualityState) -> dict[str, Any]:
 def _profile(state: DataQualityState) -> dict[str, Any]:
     records = state["records"]
     columns = list(dict.fromkeys(key for row in records for key in row))
-    # Explicit object dtype prevents pandas from coercing nullable large integers to float64.
     frame = pd.DataFrame({
         column: pd.Series([row.get(column) for row in records], dtype=object)
         for column in columns
@@ -94,11 +92,13 @@ def _clean(state: DataQualityState) -> dict[str, Any]:
     frame = frame.drop_duplicates()
     for column in frame.columns:
         if frame[column].dtype == object:
-            frame[column] = frame[column].map(
-                lambda value: pd.NA
-                if isinstance(value, str) and not value.strip()
-                else value
-            )
+            # Rebuild explicitly as object dtype: Series.map may infer float64
+            # for [large_int, None] and silently round integers above 2**53.
+            cleaned_values = [
+                pd.NA if isinstance(value, str) and not value.strip() else value
+                for value in frame[column].tolist()
+            ]
+            frame[column] = pd.Series(cleaned_values, index=frame.index, dtype=object)
     records = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
     return {
         "dataframe": frame,
