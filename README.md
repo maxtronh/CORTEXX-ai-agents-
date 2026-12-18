@@ -29,10 +29,12 @@ Open http://127.0.0.1:8000.
 - Phase 0: repository and legacy MVP audit — complete.
 - Phase 1: React/Vite frontend, NestJS control plane and FastAPI compatibility facade — implemented; CI build checks pass.
 - Phase 2: shared data operations and legacy route extraction — implemented; regression tests in CI.
-- Phase 3: SQLAlchemy/Alembic operational schema, MongoDB extracted-document repository and Redis cache/queue adapters — foundation implemented; real-service integration and API wiring pending.
-- Phase 4: LangGraph deterministic data-quality workflow — initial slice implemented; CrewAI specialist runtime and optional Ollama inference pending.
-- Phase 5: Docker Compose smoke, real database integration, regression, load and resilience testing — pending.
-- Phase 6: staged deployment — pending.
+- Phase 3: SQLAlchemy/Alembic operational schema, MongoDB document repository and Redis adapters — foundation implemented; PostgreSQL and Redis service integration tests are now in CI.
+- Phase 4: LangGraph deterministic data-quality workflow — initial slice implemented; CrewAI specialist runtime and optional Ollama inference remain future work.
+- Phase 5: independent deterministic agent runtime — four executable specialists; broader agent coverage remains future work.
+- Phase 6: PostgreSQL durable job lifecycle, JWT-protected project/job API, owner-scoped status/cancellation and live PostgreSQL integration — implemented in draft PR #5; final review and staged runtime validation pending.
+- Phase 7: Redis Streams consumer groups, lease-aware workers, retries, dead-letter handling and PostgreSQL recovery polling — implemented in draft PR #6; CI and review pending.
+- Phase 8: staged deployment and production hardening — pending.
 
 ### Run the LangGraph workflow API
 The AI/data plane exposes a synchronous JSON-record workflow for bounded inputs (up to 10,000 rows):
