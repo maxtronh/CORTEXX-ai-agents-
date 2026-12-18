@@ -49,7 +49,7 @@ services:
       dockerfile: apps/ai-engine/Dockerfile
     command: ["python", "worker.py"]
     environment:
-      DATABASE_URL: ${POSTGRES_USER:-cortexx}:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/${POSTGRES_DB:-cortexx}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cortexx}:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/${POSTGRES_DB:-cortexx}
       REDIS_URL: redis://redis:6379/0
       WORKER_ID: ${WORKER_ID:-}
     depends_on:
