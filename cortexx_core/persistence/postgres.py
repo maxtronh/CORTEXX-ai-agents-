@@ -214,6 +214,7 @@ class JobRepository:
                 lease_expires_at=None, updated_at=now,
             )
         )
+        await self.session.commit()
         eligible = or_(
             Job.status == "queued",
             expired & (Job.attempt_count < Job.max_attempts),
