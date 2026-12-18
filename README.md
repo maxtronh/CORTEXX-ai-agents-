@@ -102,6 +102,17 @@ docker compose up --build --scale worker=3
 Each container generates a distinct consumer identity unless `WORKER_ID` is explicitly configured. The current worker supports the `data_quality` job type; other job types are rejected by the API or dead-lettered if inserted outside the API.
 
 
+
+### Persistent TIMELORE workbench sessions
+
+Authenticated workbench APIs persist chat sessions and messages in PostgreSQL:
+- `GET/POST /api/workbench/sessions`
+- `GET /api/workbench/sessions/{session_id}`
+- `POST /api/workbench/sessions/{session_id}/messages`
+- `GET /api/projects` and `GET /api/jobs` restore owner-scoped workspace and task history.
+
+Session and message queries enforce account ownership. Chat messages are stored in PostgreSQL; Ollama remains an optional local provider. The dashboard reloads conversation history and job history after signing in.
+
 ### Local model gateway (optional)
 
 The authenticated NestJS gateway exposes:
