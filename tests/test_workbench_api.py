@@ -39,6 +39,13 @@ async def test_workbench_sessions_persist_messages_and_enforce_owner_scope(tmp_p
             assert created.status_code == 201
             session_id = created.json()["id"]
 
+            blank_message = await client.post(
+                f"/api/workbench/sessions/{session_id}/messages",
+                headers=owner_headers,
+                json={"role": "user", "content": "   "},
+            )
+            assert blank_message.status_code == 422
+
             user_message = await client.post(
                 f"/api/workbench/sessions/{session_id}/messages",
                 headers=owner_headers,
