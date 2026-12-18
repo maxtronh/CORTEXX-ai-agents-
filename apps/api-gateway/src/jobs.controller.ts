@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Headers, HttpException, HttpStatus,
+  Body, Controller, Delete, Get, Headers, HttpCode, HttpException, HttpStatus,
   Param, Post,
 } from "@nestjs/common";
 
@@ -52,6 +52,7 @@ export class JobsController {
   }
 
   @Post("projects/:projectId/jobs")
+  @HttpCode(HttpStatus.ACCEPTED)
   submitJob(
     @Param("projectId") projectId: string,
     @Headers("authorization") authorization: string | undefined,
