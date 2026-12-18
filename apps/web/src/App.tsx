@@ -12,7 +12,9 @@ type Session = { access_token: string; refresh_token: string; expires_in: number
 type Agent = { id: string; name: string; domain: string; status: "implemented" | "planned" };
 type Registry = { total: number; implemented: number; agents: Agent[] };
 type Model = { name: string; size: number | null; modified_at?: string | null };
-type ChatMessage = { role: "user" | "assistant"; content: string };
+type ChatMessage = { id?: string; role: "user" | "assistant"; content: string; created_at?: string };
+type ChatSession = { id: string; title: string; project_id: string | null; status: string; created_at: string; updated_at: string };
+type ChatSessionDetail = ChatSession & { messages: ChatMessage[] };
 type Project = { id: string; name: string; status: string };
 type Job = {
   id: string; project_id: string; job_type: string; status: string;
@@ -68,6 +70,8 @@ export default function App() {
   const [models, setModels] = useState<Model[]>([]);
   const [selectedModel, setSelectedModel] = useState("");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
+  const [currentChatSessionId, setCurrentChatSessionId] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
   const [project, setProject] = useState<Project | null>(null);
@@ -126,7 +130,53 @@ export default function App() {
     }
   }, [token]);
 
-  useEffect(() => { if (token) { void loadRegistry(); void loadModels(); } }, [token, loadRegistry, loadModels]);
+  const loadChatSessions = useCallback(async () => {
+    try {
+      const data = await api<ChatSession[]>("/api/workbench/sessions", token);
+      setChatSessions(data);
+      setCurrentChatSessionId(current => current ?? data[0]?.id ?? null);
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not load chat history." });
+    }
+  }, [token]);
+
+  const loadProjects = useCallback(async () => {
+    try {
+      const data = await api<Project[]>("/api/projects", token);
+      setProject(current => current ?? data[0] ?? null);
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not load projects." });
+    }
+  }, [token]);
+
+  const loadJobs = useCallback(async () => {
+    try {
+      const data = await api<Job[]>("/api/jobs?limit=100", token);
+      setJobs(data);
+      setSelectedJob(current => current ?? data[0]?.id ?? null);
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not load job history." });
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (token) {
+      void loadRegistry();
+      void loadModels();
+      void loadChatSessions();
+      void loadJobs();
+      void loadProjects();
+    }
+  }, [token, loadRegistry, loadModels, loadChatSessions, loadJobs, loadProjects]);
+
+  useEffect(() => {
+    if (!token || !currentChatSessionId) { setChatMessages([]); return; }
+    let active = true;
+    void api<ChatSessionDetail>(`/api/workbench/sessions/${encodeURIComponent(currentChatSessionId)}`, token)
+      .then(data => { if (active) setChatMessages(data.messages); })
+      .catch(error => { if (active) setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not load conversation." }); });
+    return () => { active = false; };
+  }, [token, currentChatSessionId]);
 
   const rememberJob = useCallback((job: Job) => {
     setJobs(current => [job, ...current.filter(item => item.id !== job.id)].slice(0, 20));
@@ -171,7 +221,7 @@ export default function App() {
     try {
       if (refreshToken) await api("/api/auth/logout", undefined, { method: "POST", body: JSON.stringify({ refresh_token: refreshToken }) });
     } catch { /* Local credentials are cleared even if the API is unavailable. */ }
-    sessionStorage.removeItem(refreshKey); setToken(""); setUser(null); setProject(null); setJobs([]);
+    sessionStorage.removeItem(refreshKey); setToken(""); setUser(null); setProject(null); setJobs([]); setSelectedJob(null); setChatSessions([]); setCurrentChatSessionId(null); setChatMessages([]);
   }
 
   async function createProject(event: FormEvent) {
@@ -209,23 +259,59 @@ export default function App() {
     } finally { setBusy(false); }
   }
 
+  async function createChatSession() {
+    try {
+      const created = await api<ChatSession>("/api/workbench/sessions", token, {
+        method: "POST",
+        body: JSON.stringify({ title: "New chat", project_id: project?.id ?? null }),
+      });
+      setChatSessions(current => [created, ...current.filter(item => item.id !== created.id)]);
+      setCurrentChatSessionId(created.id);
+      setChatMessages([]);
+      setActiveNav("chat");
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not create chat session." });
+    }
+  }
+
   async function sendChat(event: FormEvent) {
     event.preventDefault();
     const prompt = chatInput.trim();
     if (!prompt || !selectedModel || chatBusy) return;
-    const outgoing = [...chatMessages, { role: "user" as const, content: prompt }].slice(-20);
-    setChatMessages(outgoing);
     setChatInput("");
     setChatBusy(true);
     setNotice(null);
     try {
+      let sessionId = currentChatSessionId;
+      if (!sessionId) {
+        const created = await api<ChatSession>("/api/workbench/sessions", token, {
+          method: "POST",
+          body: JSON.stringify({ title: "New chat", project_id: project?.id ?? null }),
+        });
+        sessionId = created.id;
+        setChatSessions(current => [created, ...current]);
+        setCurrentChatSessionId(created.id);
+      }
+      const outgoing = [...chatMessages, { role: "user" as const, content: prompt }].slice(-20);
+      const savedUserMessage = await api<ChatMessage>(
+        `/api/workbench/sessions/${encodeURIComponent(sessionId)}/messages`,
+        token,
+        { method: "POST", body: JSON.stringify({ role: "user", content: prompt }) },
+      );
+      setChatMessages(current => [...current, savedUserMessage].slice(-40));
       const response = await api<{ model: string; message: ChatMessage }>("/api/models/chat", token, {
         method: "POST",
         body: JSON.stringify({ model: selectedModel, messages: outgoing.slice(-16), temperature: 0.2, num_predict: 1024 }),
       });
-      setChatMessages(current => [...current, response.message].slice(-40));
+      const savedAssistantMessage = await api<ChatMessage>(
+        `/api/workbench/sessions/${encodeURIComponent(sessionId)}/messages`,
+        token,
+        { method: "POST", body: JSON.stringify({ role: "assistant", content: response.message.content }) },
+      );
+      setChatMessages(current => [...current, savedAssistantMessage].slice(-40));
+      await loadChatSessions();
     } catch (error) {
-      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Model request failed." });
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Model request failed. Your user message remains saved in this session." });
     } finally {
       setChatBusy(false);
     }
@@ -261,7 +347,7 @@ export default function App() {
         <div className="overview-grid">
           <div className="overview-card"><div className="overview-icon"><Bot/></div><small>REGISTERED AGENTS</small><strong>{registry?.total ?? "—"}</strong><span>{registry ? `${registry.implemented} implemented · ${registry.total-registry.implemented} planned` : "Loading registry…"}</span></div>
           <div className="overview-card"><div className="overview-icon"><Workflow/></div><small>SUPPORTED JOB TYPES</small><strong>01</strong><span>Data-quality workflow</span></div>
-          <div className="overview-card"><div className="overview-icon"><Database/></div><small>DURABLE TASKS</small><strong>{jobs.length}</strong><span>Tracked in this browser session</span></div>
+          <div className="overview-card"><div className="overview-icon"><Database/></div><small>DURABLE TASKS</small><strong>{jobs.length}</strong><span>Persisted in PostgreSQL</span></div>
           <div className="overview-card"><div className="overview-icon"><ShieldCheck/></div><small>IDENTITY</small><strong>SECURE</strong><span>JWT access · rotating refresh</span></div>
         </div>
         {!project ? <form className="create-workspace panel" onSubmit={createProject}>
@@ -286,13 +372,13 @@ export default function App() {
         </div>}
       </section>}
       {activeNav === "chat" && <section className="view chat-view">
-        <div className="view-heading"><div><div className="eyebrow">LOCAL MODEL WORKSPACE <span>·</span> OLLAMA PROVIDER</div><h1>Talk to your <em>models</em></h1><p>Authenticated requests go through the NestJS gateway to the Ollama provider. Conversation history is kept in this browser session only.</p></div></div>
+        <div className="view-heading"><div><div className="eyebrow">LOCAL MODEL WORKSPACE <span>·</span> OLLAMA PROVIDER</div><h1>Talk to your <em>models</em></h1><p>Authenticated requests go through the NestJS gateway to the Ollama provider. Chat sessions and messages are persisted in PostgreSQL and scoped to your account.</p></div></div>
         <section className="panel chat-panel">
-          <div className="panel-title"><div><span className="section-kicker">MODEL SESSION</span><h2>Assistant chat</h2></div><div className="model-picker"><label htmlFor="model-select">MODEL</label><select id="model-select" value={selectedModel} onChange={e => setSelectedModel(e.target.value)}><option value="">Select installed model</option>{models.map(model => <option key={model.name} value={model.name}>{model.name}</option>)}</select><button className="icon-button" onClick={() => void loadModels()} aria-label="Refresh installed models"><RefreshCw size={15}/></button></div></div>
+          <div className="panel-title"><div><span className="section-kicker">PERSISTENT MODEL SESSION</span><h2>Assistant chat</h2></div><div className="model-picker"><label htmlFor="chat-session-select">SESSION</label><select id="chat-session-select" value={currentChatSessionId ?? ""} onChange={e => setCurrentChatSessionId(e.target.value || null)}><option value="">New session</option>{chatSessions.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><button className="secondary-button" type="button" onClick={() => void createChatSession()}><Plus size={14}/> New chat</button><label htmlFor="model-select">MODEL</label><select id="model-select" value={selectedModel} onChange={e => setSelectedModel(e.target.value)}><option value="">Select installed model</option>{models.map(model => <option key={model.name} value={model.name}>{model.name}</option>)}</select><button className="icon-button" onClick={() => void loadModels()} aria-label="Refresh installed models"><RefreshCw size={15}/></button></div></div>
           {!models.length ? <EmptyState icon={<Bot/>} title="No Ollama model available" body="Start the optional models profile and install a model. The UI will not simulate a response while the provider is offline."/> :
-            <div className="chat-thread">{chatMessages.length ? chatMessages.map((message,index) => <div className={`chat-message ${message.role}`} key={index}><span>{message.role==="user"?"YOU":"TIMELORE"}</span><p>{message.content}</p></div>) : <EmptyState icon={<MessageSquare/>} title="Start a conversation" body="Choose an installed local model and send a prompt. Responses are generated by Ollama, not canned demo text."/>}{chatBusy && <div className="chat-message assistant pending"><span>TIMELORE</span><p>Waiting for model response…</p></div>}</div>}
+            <div className="chat-thread">{chatMessages.length ? chatMessages.map((message,index) => <div className={`chat-message ${message.role}`} key={message.id ?? index}><span>{message.role==="user"?"YOU":"TIMELORE"}</span><p>{message.content}</p></div>) : <EmptyState icon={<MessageSquare/>} title="Start a conversation" body="Choose an installed local model and send a prompt. Responses are generated by Ollama, not canned demo text."/>}{chatBusy && <div className="chat-message assistant pending"><span>TIMELORE</span><p>Waiting for model response…</p></div>}</div>}
           <form className="chat-composer" onSubmit={sendChat}><textarea value={chatInput} onChange={e=>setChatInput(e.target.value)} rows={2} maxLength={8000} placeholder={models.length?"Ask your local model…":"Install a model to enable chat."} disabled={!models.length || chatBusy}/><button disabled={!models.length || !chatInput.trim() || chatBusy}><Send size={15}/>{chatBusy?"Generating…":"Send"}</button></form>
-          <div className="chat-foot"><span><i/> {models.length} installed model{models.length===1?"":"s"}</span><span>MAX OUTPUT 2,048 TOKENS · SESSION-ONLY HISTORY</span></div>
+          <div className="chat-foot"><span><i/> {models.length} installed model{models.length===1?"":"s"}</span><span>MAX OUTPUT 2,048 TOKENS · PERSISTED HISTORY</span></div>
         </section>
       </section>}
       {activeNav === "agents" && <section className="view">
@@ -303,7 +389,7 @@ export default function App() {
       </section>}
       {activeNav === "runs" && <section className="view">
         <div className="view-heading"><div><div className="eyebrow">DURABLE EXECUTION</div><h1>Task <em>runs</em></h1><p>Refreshes job state from the authenticated job API every four seconds.</p></div></div>
-        <div className="runs-layout"><section className="panel all-runs"><div className="panel-title"><div><span className="section-kicker">JOB HISTORY</span><h2>Tracked jobs</h2></div><span className="muted-count">{jobs.length} in this session</span></div>{jobs.length ? jobs.map(job => <button className={selected?.id===job.id ? "run-row selected" : "run-row"} key={job.id} onClick={() => setSelectedJob(job.id)}><span className={`run-dot ${statusTone(job.status)}`}/><span className="run-info"><strong>Data quality · {job.id.slice(0,8)}</strong><small>{new Date(job.created_at).toLocaleString()}</small></span><Status status={job.status}/></button>) : <EmptyState icon={<Clock3/>} title="No jobs in this session" body="Create a workspace and submit a data-quality task to start."/>}</section>
+        <div className="runs-layout"><section className="panel all-runs"><div className="panel-title"><div><span className="section-kicker">JOB HISTORY</span><h2>Tracked jobs</h2></div><span className="muted-count">{jobs.length} stored</span></div>{jobs.length ? jobs.map(job => <button className={selected?.id===job.id ? "run-row selected" : "run-row"} key={job.id} onClick={() => setSelectedJob(job.id)}><span className={`run-dot ${statusTone(job.status)}`}/><span className="run-info"><strong>Data quality · {job.id.slice(0,8)}</strong><small>{new Date(job.created_at).toLocaleString()}</small></span><Status status={job.status}/></button>) : <EmptyState icon={<Clock3/>} title="No jobs yet" body="Create a workspace and submit a data-quality task to start."/>}</section>
           <section className="panel job-detail">{selected ? <><div className="panel-title"><div><span className="section-kicker">RUN INSPECTOR</span><h2>{selected.id.slice(0,13)}…</h2></div><Status status={selected.status}/></div><div className="job-progress"><div><span>PROGRESS</span><strong>{selected.progress}%</strong></div><div className="progress-track"><i style={{width:`${selected.progress}%`}}/></div></div><div className="detail-grid"><Detail label="JOB TYPE" value={selected.job_type}/><Detail label="ATTEMPT" value={`${selected.attempt_count} / ${selected.max_attempts}`}/><Detail label="CREATED" value={new Date(selected.created_at).toLocaleString()}/><Detail label="COMPLETED" value={selected.completed_at ? new Date(selected.completed_at).toLocaleString() : "—"}/></div>{selected.error_message && <div className="job-error"><CircleAlert size={15}/><span>{selected.error_code}: {selected.error_message}</span></div>}{selected.result && <div className="result-block"><div className="field-head"><strong>WORKER RESULT</strong><button className="text-button" onClick={() => navigator.clipboard.writeText(JSON.stringify(selected.result,null,2))}>Copy JSON</button></div><pre>{JSON.stringify(selected.result,null,2)}</pre></div>}{["queued","running"].includes(selected.status) && <button className="cancel-button" onClick={() => void cancelJob(selected)}><Square size={14}/> Request cancellation</button>}</> : <EmptyState icon={<FileCode2/>} title="Select a run" body="Choose a task from the history to inspect its status, output, or errors."/>}</section></div>
       </section>}
       <footer className="main-footer"><span>TIMELORE AI SYSTEM <b>·</b> PHASE 1 WORKBENCH</span><span><TerminalSquare size={13}/> CONNECTED TO LIVE API</span></footer>

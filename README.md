@@ -120,3 +120,14 @@ docker compose exec ollama ollama pull qwen2.5:3b
 ```
 
 The web workbench discovers installed models and reports provider-unavailable states. Chat is currently synchronous; streaming and remote model providers are follow-up work. Model weights are not silently downloaded by Compose.
+
+
+### Persistent TIMELORE workbench sessions (Phase 10)
+
+Authenticated workbench APIs persist sessions and messages in PostgreSQL:
+- `GET/POST /api/workbench/sessions`
+- `GET /api/workbench/sessions/{session_id}`
+- `POST /api/workbench/sessions/{session_id}/messages`
+- `GET /api/projects` and `GET /api/jobs` restore owner-scoped workspace and task history.
+
+Session and message queries enforce account ownership. Chat history is restored after signing in; assistant messages are saved only after a successful Ollama response. Model streaming and remote providers remain follow-up work.
