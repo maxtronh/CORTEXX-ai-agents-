@@ -1,7 +1,19 @@
 import {
   Body, Controller, Get, Headers, HttpException, HttpStatus, Post, Res,
 } from "@nestjs/common";
-import type { Response as ExpressResponse } from "express";
+type StreamResponse = {
+  status(code: number): StreamResponse;
+  json(body: unknown): StreamResponse;
+  type(contentType: string): StreamResponse;
+  send(body: string): StreamResponse;
+  setHeader(name: string, value: string): void;
+  flushHeaders(): void;
+  write(chunk: Uint8Array): boolean;
+  end(): void;
+  on(event: "close", listener: () => void): void;
+  off(event: "close", listener: () => void): void;
+  readonly destroyed: boolean;
+};
 
 @Controller("api/models")
 export class ModelsController {
@@ -58,7 +70,7 @@ export class ModelsController {
   async streamChat(
     @Headers("authorization") authorization: string | undefined,
     @Body() body: unknown,
-    @Res() response: ExpressResponse,
+    @Res() response: StreamResponse,
   ): Promise<void> {
     const base = (process.env.AI_ENGINE_URL ?? "http://localhost:8001").replace(/\/$/, "");
     let upstream: globalThis.Response;
