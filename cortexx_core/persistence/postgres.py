@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, and_, or_, select, update
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, and_, or_, select, update, case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -73,6 +73,7 @@ class Job(Base, TimestampMixin):
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dead_letter_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class WorkflowRun(Base, TimestampMixin):
@@ -267,17 +268,56 @@ class JobRepository:
         await self.session.commit()
         return result.rowcount == 1
 
+    async def finish(self, *, job_id: str, lease_token: str,
+                     result_payload: dict[str, Any]) -> str | None:
+        """Atomically choose completed vs cancelled at the terminal transition."""
+        now = utcnow()
+        cancelled = Job.cancel_requested_at.is_not(None)
+        result = await self.session.execute(
+            update(Job).where(
+                Job.id == job_id, Job.status == "running",
+                Job.lease_token == lease_token, Job.lease_expires_at > now,
+            ).values(
+                status=case((cancelled, "cancelled"), else_="completed"),
+                result=case((cancelled, None), else_=result_payload),
+                progress=case((cancelled, Job.progress), else_=100),
+                error_code=case((cancelled, "CANCELLED"), else_=None),
+                error_message=case(
+                    (cancelled, "Cancellation acknowledged by worker"),
+                    else_=None,
+                ),
+                completed_at=now, lease_owner=None, lease_token=None,
+                lease_expires_at=None, updated_at=now,
+            ).returning(Job.status)
+        )
+        terminal_status = result.scalar_one_or_none()
+        await self.session.commit()
+        return terminal_status
+
     async def complete(self, *, job_id: str, lease_token: str,
                        result_payload: dict[str, Any]) -> bool:
-        now = utcnow()
+        return await self.finish(
+            job_id=job_id, lease_token=lease_token, result_payload=result_payload,
+        ) == "completed"
+
+    async def list_dead_letter_candidates(self, *, limit: int = 100) -> list[Job]:
+        bounded_limit = min(max(limit, 1), 500)
         result = await self.session.execute(
-            update(Job).where(Job.id == job_id, Job.status == "running",
-                              Job.lease_token == lease_token, Job.lease_expires_at > now).values(
-                status="completed", result=result_payload, progress=100,
-                completed_at=now, lease_owner=None, lease_token=None,
-                lease_expires_at=None, error_code=None, error_message=None,
-                updated_at=now,
-            )
+            select(Job).where(
+                Job.status == "failed",
+                Job.error_code.is_not(None),
+                Job.dead_letter_published_at.is_(None),
+            ).order_by(Job.completed_at, Job.id).limit(bounded_limit)
+        )
+        return list(result.scalars().all())
+
+    async def mark_dead_letter_published(self, *, job_id: str) -> bool:
+        result = await self.session.execute(
+            update(Job).where(
+                Job.id == job_id,
+                Job.status == "failed",
+                Job.dead_letter_published_at.is_(None),
+            ).values(dead_letter_published_at=utcnow(), updated_at=utcnow())
         )
         await self.session.commit()
         return result.rowcount == 1
