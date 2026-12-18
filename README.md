@@ -43,4 +43,24 @@ curl -X POST http://localhost:8001/workflows/data-quality/run \
 ```
 The response includes a profile, cleaned records, descriptive analytics, quality-gate result and invoked agent IDs. This initial workflow is deterministic and does not require Ollama or a paid model API.
 
+
+### Durable jobs API (Phase 6)
+
+The AI engine exposes owner-scoped job endpoints through the NestJS gateway:
+- `POST /api/projects` — create a project for the authenticated subject.
+- `POST /api/projects/{project_id}/jobs` — enqueue a supported job type (`data_quality` only in this slice); requires `Idempotency-Key`.
+- `GET /api/jobs/{job_id}` — retrieve a job owned by the authenticated subject.
+- `DELETE /api/jobs/{job_id}` — cancel a queued job or request cooperative cancellation of a running job.
+
+All routes require an HS256 JWT bearer token. The API verifies the signature, `sub`, and `exp`; optional issuer and audience checks are enabled with `CORTEXX_JWT_ISSUER` and `CORTEXX_JWT_AUDIENCE`. The token issuer must use the same secret configured as `CORTEXX_JWT_SECRET`. This repository does not issue user tokens or include a login/identity-provider flow; connect a trusted identity provider before exposing the gateway beyond a private environment.
+
+For local Compose, set a strong secret before starting services (PowerShell example):
+```powershell
+$env:CORTEXX_JWT_SECRET = (python -c "import secrets; print(secrets.token_urlsafe(48))")
+docker compose up --build
+```
+The AI-engine container applies Alembic migrations before starting. Its host port is loopback-only; external clients should use the NestJS gateway. The default local PostgreSQL password is for development only and must be overridden outside a disposable local environment.
+
+The endpoints return `202 Accepted` for job submission. PostgreSQL is the durable source of truth; Redis dispatch and worker execution are Phase 7 and are not yet connected to this API, so jobs remain queued until workers are implemented.
+
 See `docs/architecture/STACK_MIGRATION.md`. Do not treat planned agents as implemented. Render free instances have resource and ephemeral-storage limits; the complete distributed topology needs separately provisioned services.
