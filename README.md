@@ -101,4 +101,20 @@ docker compose up --build --scale worker=3
 ```
 Each container generates a distinct consumer identity unless `WORKER_ID` is explicitly configured. The current worker supports the `data_quality` job type; other job types are rejected by the API or dead-lettered if inserted outside the API.
 
+
+### Local model gateway (optional)
+
+The authenticated NestJS gateway exposes:
+- `GET /api/models` — discover locally installed Ollama models.
+- `POST /api/models/chat` — send bounded chat context to an installed model.
+
+The Ollama service is optional and is not started by the default Compose profile. Enable it explicitly:
+
+```bash
+docker compose --profile models up -d ollama
+docker compose exec ollama ollama pull qwen2.5:3b
+```
+
+Set `OLLAMA_BASE_URL` if Ollama runs outside Compose. The AI engine returns a service-unavailable response when the provider is offline; the dashboard does not generate placeholder replies. Model responses are synchronous in this first slice, and chat history is browser-session-only. Streaming and durable conversation storage remain follow-up work.
+
 See `docs/architecture/STACK_MIGRATION.md`. Do not treat planned agents as implemented. Render free instances have resource and ephemeral-storage limits; the complete distributed topology needs separately provisioned services.
