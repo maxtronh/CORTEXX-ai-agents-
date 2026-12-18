@@ -195,9 +195,28 @@ class JobRepository:
         if not 5 <= lease_seconds <= 3600:
             raise ValueError("lease_seconds must be between 5 and 3600")
         now = utcnow()
+        expired = (Job.status == "running") & (Job.lease_expires_at <= now)
+        # Final-attempt leases must become terminal instead of remaining stuck.
+        await self.session.execute(
+            update(Job).where(expired, Job.cancel_requested_at.is_not(None)).values(
+                status="cancelled", completed_at=now, lease_owner=None,
+                lease_token=None, lease_expires_at=None, updated_at=now,
+            )
+        )
+        await self.session.execute(
+            update(Job).where(
+                expired, Job.cancel_requested_at.is_(None),
+                Job.attempt_count >= Job.max_attempts,
+            ).values(
+                status="failed", error_code="LEASE_EXPIRED",
+                error_message="Worker lease expired after the final attempt",
+                completed_at=now, lease_owner=None, lease_token=None,
+                lease_expires_at=None, updated_at=now,
+            )
+        )
         eligible = or_(
             Job.status == "queued",
-            (Job.status == "running") & (Job.lease_expires_at < now),
+            expired & (Job.attempt_count < Job.max_attempts),
         )
         candidate = await self.session.execute(
             select(Job.id).where(Job.attempt_count < Job.max_attempts, eligible)
@@ -235,7 +254,7 @@ class JobRepository:
             values["progress"] = progress
         result = await self.session.execute(
             update(Job).where(Job.id == job_id, Job.status == "running",
-                              Job.lease_token == lease_token).values(**values)
+                              Job.lease_token == lease_token, Job.lease_expires_at > now).values(**values)
         )
         await self.session.commit()
         return result.rowcount == 1
@@ -245,7 +264,7 @@ class JobRepository:
         now = utcnow()
         result = await self.session.execute(
             update(Job).where(Job.id == job_id, Job.status == "running",
-                              Job.lease_token == lease_token).values(
+                              Job.lease_token == lease_token, Job.lease_expires_at > now).values(
                 status="completed", result=result_payload, progress=100,
                 completed_at=now, lease_owner=None, lease_token=None,
                 lease_expires_at=None, error_code=None, error_message=None,
@@ -260,7 +279,7 @@ class JobRepository:
         now = utcnow()
         result = await self.session.execute(
             select(Job).where(Job.id == job_id, Job.status == "running",
-                              Job.lease_token == lease_token).with_for_update()
+                              Job.lease_token == lease_token, Job.lease_expires_at > utcnow()).with_for_update()
         )
         job = result.scalar_one_or_none()
         if job is None:
@@ -270,7 +289,7 @@ class JobRepository:
             "cancelled" if job.cancel_requested_at is not None else "failed"
         )
         job.error_code = error_code[:100]
-        job.error_message = error_message
+        job.error_message = error_message[:4000] if error_message else None
         job.lease_owner = None
         job.lease_token = None
         job.lease_expires_at = None
