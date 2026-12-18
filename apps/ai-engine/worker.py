@@ -31,13 +31,20 @@ async def process_job(
     job_id: str | None,
     message_id: str | None,
 ) -> bool:
-    async with session_factory() as session:
-        job = await JobRepository(session).claim_next(
-            worker_id=worker_id, lease_seconds=LEASE_SECONDS, job_id=job_id,
-        )
+    try:
+        async with session_factory() as session:
+            job = await JobRepository(session).claim_next(
+                worker_id=worker_id, lease_seconds=LEASE_SECONDS, job_id=job_id,
+            )
+    except Exception:
+        logger.exception("Could not claim job %s", job_id or "<next queued>")
+        return False
     if job is None:
         if message_id:
-            await queue.acknowledge(message_id)
+            try:
+                await queue.acknowledge(message_id)
+            except RedisError:
+                logger.exception("Could not acknowledge duplicate message %s", message_id)
         return False
 
     stop_heartbeat = asyncio.Event()
