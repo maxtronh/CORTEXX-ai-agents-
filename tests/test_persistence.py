@@ -132,3 +132,35 @@ async def test_expired_lease_is_reclaimed_then_terminalized_after_attempt_limit(
             assert terminal.lease_token is None
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_retry_backoff_defers_claim_until_scheduled_time():
+    engine = make_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        factory = make_session_factory(engine)
+        async with factory() as session:
+            project = await ProjectRepository(session).create(owner_id="user-a", name="backoff")
+            repo = JobRepository(session)
+            job = await repo.create(
+                project_id=project.id, owner_id="user-a", job_type="data_quality",
+                idempotency_key="backoff-1", max_attempts=3,
+            )
+            first = await repo.claim_next(worker_id="worker-a", job_id=job.id)
+            assert first is not None
+            assert await repo.fail(
+                job_id=job.id, lease_token=first.lease_token,
+                error_code="TRANSIENT", retry_delay_seconds=60,
+            )
+            assert await repo.claim_next(worker_id="worker-b", job_id=job.id) is None
+            await session.execute(
+                update(Job).where(Job.id == job.id).values(next_attempt_at=utcnow() - timedelta(seconds=1))
+            )
+            await session.commit()
+            second = await repo.claim_next(worker_id="worker-b", job_id=job.id)
+            assert second is not None
+            assert second.attempt_count == 2
+    finally:
+        await engine.dispose()

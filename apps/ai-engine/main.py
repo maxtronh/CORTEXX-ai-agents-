@@ -14,6 +14,7 @@ from workflows import run_data_quality_workflow
 from agent_runtime import AgentTask, execute_agent_task
 from cortexx_core.job_api import router as durable_jobs_router
 from cortexx_core.persistence.postgres import make_engine, make_session_factory
+from cortexx_core.persistence.redis_adapters import create_redis_client
 
 APP_VERSION = "0.2.0"
 LEGACY_API_URL = os.getenv("LEGACY_API_URL", "http://localhost:8000").rstrip("/")
@@ -81,9 +82,12 @@ async def lifespan(application: FastAPI):
     engine = make_engine()
     application.state.database_engine = engine
     application.state.session_factory = make_session_factory(engine)
+    redis_client = create_redis_client()
+    application.state.redis = redis_client
     try:
         yield
     finally:
+        await redis_client.aclose()
         await engine.dispose()
 
 
