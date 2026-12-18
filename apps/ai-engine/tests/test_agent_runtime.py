@@ -84,3 +84,13 @@ def test_agent_analytics_converts_non_finite_statistics_to_none():
         records=[{"value": 1e308}, {"value": 1e308}],
     ))
     assert result.output["numeric_summary"]["value"]["mean"] is None
+
+
+
+def test_cleaner_preserves_large_integer_values_when_other_rows_are_null():
+    result = execute_agent_task(AgentTask(
+        agent_id="A05",
+        records=[{"id": 9007199254740993}, {"id": None}],
+    ))
+    assert result.output["records"][0]["id"] == 9007199254740993
+    assert isinstance(result.output["records"][0]["id"], int)
