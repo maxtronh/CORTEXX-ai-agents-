@@ -33,8 +33,8 @@ Open http://127.0.0.1:8000.
 - Phase 4: LangGraph deterministic data-quality workflow — initial slice implemented; CrewAI specialist runtime and optional Ollama inference remain future work.
 - Phase 5: independent deterministic agent runtime — four executable specialists; broader agent coverage remains future work.
 - Phase 6: PostgreSQL durable job lifecycle, JWT-protected project/job API, owner-scoped status/cancellation and live PostgreSQL integration — merged to main in PR #13.
-- Phase 7: Redis Streams consumer groups, lease-aware workers, retries, dead-letter handling and PostgreSQL recovery polling — implemented in PR #18; final CI/review gates pending.
-- Phase 8: identity API foundation (PostgreSQL users, registration/login, rotating refresh sessions, logout, password change and role-guarded admin listing) — implemented in PR #19; email verification, credential rate limiting and operator bootstrap for the first admin remain pending.
+- Phase 7: Redis Streams consumer groups, lease-aware workers, retries, dead-letter handling and PostgreSQL recovery polling — merged to main in PR #18.
+- Phase 8: identity API foundation (PostgreSQL users, registration/login, rotating refresh sessions, logout, password change and role-guarded admin listing) — under review in PR #24; email verification, credential rate limiting and operator bootstrap for the first admin remain pending.
 - Phase 9: staged deployment and production hardening — pending.
 
 ### Run the LangGraph workflow API
