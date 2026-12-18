@@ -43,6 +43,13 @@ export class JobsController {
     }
   }
 
+  @Get("projects")
+  listProjects(
+    @Headers("authorization") authorization: string | undefined,
+  ) {
+    return this.forward("/api/projects", "GET", authorization);
+  }
+
   @Post("projects")
   createProject(
     @Headers("authorization") authorization: string | undefined,
