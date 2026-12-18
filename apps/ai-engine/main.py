@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from workflows import run_data_quality_workflow
 from cortexx_core.job_api import router as durable_jobs_router
+from cortexx_core.identity_api import router as identity_router
 from cortexx_core.persistence.postgres import make_engine, make_session_factory
 from cortexx_core.persistence.redis_adapters import create_redis_client
 
@@ -97,6 +98,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(durable_jobs_router)
+app.include_router(identity_router)
 app.add_middleware(
     DataQualityBodyLimitMiddleware,
     max_bytes=DATA_QUALITY_MAX_BODY_BYTES,
