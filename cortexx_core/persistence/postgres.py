@@ -272,11 +272,27 @@ class JobRepository:
                      result_payload: dict[str, Any]) -> str | None:
         """Atomically choose completed vs cancelled at the terminal transition."""
         now = utcnow()
+        selected = await self.session.execute(
+            select(Job).where(
+                Job.id == job_id, Job.status == "running",
+                Job.lease_token == lease_token,
+            ).with_for_update()
+        )
+        job = selected.scalar_one_or_none()
+        if job is None or job.lease_expires_at is None:
+            return None
+        lease_expires_at = job.lease_expires_at
+        if lease_expires_at.tzinfo is None:
+            lease_expires_at = lease_expires_at.replace(tzinfo=timezone.utc)
+        if lease_expires_at <= now:
+            return None
+
         cancelled = Job.cancel_requested_at.is_not(None)
         result = await self.session.execute(
             update(Job).where(
                 Job.id == job_id, Job.status == "running",
-                Job.lease_token == lease_token, Job.lease_expires_at > now,
+                Job.lease_token == lease_token,
+                Job.lease_expires_at == job.lease_expires_at,
             ).execution_options(synchronize_session=False).values(
                 status=case((cancelled, "cancelled"), else_="completed"),
                 progress=case((cancelled, Job.progress), else_=100),
