@@ -36,12 +36,36 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+  worker:
+    build:
+      context: .
+      dockerfile: apps/ai-engine/Dockerfile
+    command: ["python", "worker.py"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cortexx}:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/${POSTGRES_DB:-cortexx}
+      REDIS_URL: redis://redis:6379/0
+      WORKER_ID: ${WORKER_ID:-}
+    depends_on:
+      ai-engine:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    stop_grace_period: 90s
     restart: unless-stopped
   legacy-api:
     build:
       context: .
       dockerfile: Dockerfile
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"]
     restart: unless-stopped
   postgres:
     image: postgres:17-alpine
@@ -49,7 +73,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-cortexx}
       POSTGRES_USER: ${POSTGRES_USER:-cortexx}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [postgres_data:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cortexx} -d ${POSTGRES_DB:-cortexx}"]
@@ -58,7 +82,7 @@ services:
       retries: 5
   mongo:
     image: mongo:8
-    ports: ["27017:27017"]
+    ports: ["127.0.0.1:27017:27017"]
     volumes: [mongo_data:/data/db]
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
@@ -68,7 +92,7 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "no"]
-    ports: ["6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s

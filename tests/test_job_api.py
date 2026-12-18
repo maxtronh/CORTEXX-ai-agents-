@@ -15,6 +15,15 @@ from cortexx_core.job_api import get_session
 from cortexx_core.persistence.postgres import Base, make_engine, make_session_factory
 
 
+class FakeRedis:
+    def __init__(self):
+        self.messages = []
+
+    async def xadd(self, stream, fields, maxlen=None, approximate=True):
+        self.messages.append((stream, fields))
+        return f"0-{len(self.messages)}"
+
+
 def token(subject: str, secret: str) -> str:
     def enc(value):
         return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).rstrip(b"=").decode()
@@ -39,6 +48,9 @@ async def test_durable_job_api_requires_jwt_and_enforces_owner_scope(tmp_path, m
             yield session
 
     app.dependency_overrides[get_session] = override_session
+    previous_redis = getattr(app.state, "redis", None)
+    fake_redis = FakeRedis()
+    app.state.redis = fake_redis
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -58,6 +70,8 @@ async def test_durable_job_api_requires_jwt_and_enforces_owner_scope(tmp_path, m
             assert first.status_code == 202
             assert second.status_code == 202
             assert first.json()["id"] == second.json()["id"]
+            assert len(fake_redis.messages) == 2
+            assert all(message[1]["job_id"] == first.json()["id"] for message in fake_redis.messages)
 
             job_id = first.json()["id"]
             forbidden = await client.get(f"/api/jobs/{job_id}", headers=other_headers)
@@ -67,4 +81,8 @@ async def test_durable_job_api_requires_jwt_and_enforces_owner_scope(tmp_path, m
             assert cancelled.json()["status"] == "cancelled"
     finally:
         app.dependency_overrides.pop(get_session, None)
+        if previous_redis is None:
+            del app.state.redis
+        else:
+            app.state.redis = previous_redis
         await engine.dispose()

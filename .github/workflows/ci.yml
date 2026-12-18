@@ -10,6 +10,15 @@ jobs:
   python-checks:
     runs-on: ubuntu-latest
     services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
       postgres:
         image: postgres:17
         env:
@@ -25,13 +34,14 @@ jobs:
           --health-retries 5
     env:
       CORTEXX_POSTGRES_TEST_URL: postgresql+asyncpg://cortexx:cortexx@localhost:5432/cortexx
+      CORTEXX_REDIS_TEST_URL: redis://localhost:6379/1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
-      - run: python -m compileall -q app.py apps/ai-engine/main.py apps/ai-engine/workflows.py apps/ai-engine/agent_runtime.py
+      - run: python -m compileall -q app.py apps/ai-engine/main.py apps/ai-engine/workflows.py apps/ai-engine/agent_runtime.py apps/ai-engine/worker.py
       - name: Validate Alembic migration on PostgreSQL
         env:
           DATABASE_URL: postgresql+asyncpg://cortexx:cortexx@localhost:5432/cortexx
