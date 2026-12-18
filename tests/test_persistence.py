@@ -1,6 +1,8 @@
 import pytest
+from datetime import timedelta
+from sqlalchemy import update
 
-from cortexx_core.persistence.postgres import Base, JobRepository, ProjectRepository, make_engine, make_session_factory
+from cortexx_core.persistence.postgres import Base, Job, JobRepository, ProjectRepository, make_engine, make_session_factory, utcnow
 
 
 @pytest.mark.asyncio
@@ -90,5 +92,43 @@ async def test_durable_job_retries_then_dead_letters_and_cancel_is_owner_scoped(
             )
             cancelled = await repo.request_cancel(job_id=queued.id, owner_id="user-a")
             assert cancelled and cancelled.status == "cancelled"
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_expired_lease_is_reclaimed_then_terminalized_after_attempt_limit():
+    engine = make_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        factory = make_session_factory(engine)
+        async with factory() as session:
+            project = await ProjectRepository(session).create(owner_id="user-a", name="lease-recovery")
+            repo = JobRepository(session)
+            job = await repo.create(
+                project_id=project.id, owner_id="user-a", job_type="profile",
+                idempotency_key="lease-recovery", max_attempts=2,
+            )
+            first = await repo.claim_next(worker_id="worker-1", lease_seconds=5)
+            assert first and first.id == job.id
+            await session.execute(
+                update(Job).where(Job.id == job.id).values(lease_expires_at=utcnow() - timedelta(seconds=1))
+            )
+            await session.commit()
+
+            second = await repo.claim_next(worker_id="worker-2", lease_seconds=5)
+            assert second and second.id == job.id
+            assert second.attempt_count == 2
+            await session.execute(
+                update(Job).where(Job.id == job.id).values(lease_expires_at=utcnow() - timedelta(seconds=1))
+            )
+            await session.commit()
+
+            assert await repo.claim_next(worker_id="worker-3", lease_seconds=5) is None
+            terminal = await repo.get_owned(job_id=job.id, owner_id="user-a")
+            assert terminal.status == "failed"
+            assert terminal.error_code == "LEASE_EXPIRED"
+            assert terminal.lease_token is None
     finally:
         await engine.dispose()
