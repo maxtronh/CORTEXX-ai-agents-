@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 
 class AgentTask(BaseModel):
-    agent_id: str = Field(pattern=r"^A\d{2}$")
+    agent_id: str = Field(pattern=r"^A\\d{2}$")
     records: list[dict[str, Any]] = Field(min_length=1, max_length=10_000)
     parameters: dict[str, Any] = Field(default_factory=dict)
 
@@ -32,7 +32,7 @@ def _normalized_unique_columns(columns: list[Any]) -> list[str]:
     used: set[str] = set()
     normalized: list[str] = []
     for index, name in enumerate(columns):
-        base = re.sub(r"\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
+        base = re.sub(r"\\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
         candidate = base
         suffix = 2
         while candidate in used:
@@ -61,6 +61,50 @@ def _frame(records: list[dict[str, Any]]) -> pd.DataFrame:
     })
 
 
+def _is_missing(value: Any) -> bool:
+    return value is None or value is pd.NA or (
+        isinstance(value, float) and math.isnan(value)
+    )
+
+
+def _value_key(value: Any) -> tuple[str, Any]:
+    if _is_missing(value):
+        return ("null", None)
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, (int, float)):
+        return ("number", value)
+    if isinstance(value, str):
+        return ("string", value)
+    return (type(value).__name__, repr(value))
+
+
+def _duplicate_mask(frame: pd.DataFrame) -> list[bool]:
+    seen: set[tuple[tuple[str, Any], ...]] = set()
+    duplicates: list[bool] = []
+    for row in frame.itertuples(index=False, name=None):
+        key = tuple(_value_key(value) for value in row)
+        duplicates.append(key in seen)
+        seen.add(key)
+    return duplicates
+
+
+def _drop_duplicates_typed(frame: pd.DataFrame) -> pd.DataFrame:
+    duplicate_mask = _duplicate_mask(frame)
+    keep = [index for index, duplicate in enumerate(duplicate_mask) if not duplicate]
+    return frame.iloc[keep]
+
+
+def _normalize_blank_values(frame: pd.DataFrame) -> pd.DataFrame:
+    for column in frame.columns:
+        values = [
+            None if isinstance(value, str) and not value.strip() else value
+            for value in frame[column].tolist()
+        ]
+        frame[column] = pd.Series(values, index=frame.index, dtype=object)
+    return frame
+
+
 def _profile(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]:
     frame = _frame(records)
     fields = []
@@ -75,22 +119,16 @@ def _profile(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]
     return {
         "rows": int(len(frame)),
         "columns": int(len(frame.columns)),
-        "duplicate_rows": int(frame.duplicated().sum()) if len(frame.columns) else 0,
+        "duplicate_rows": int(sum(_duplicate_mask(frame))) if len(frame.columns) else 0,
         "fields": fields,
     }
 
 
 def _clean(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dict[str, Any]:
-    frame = _frame(records)
+    frame = _normalize_blank_values(_frame(records))
     frame.columns = _normalized_unique_columns(list(frame.columns))
     if parameters.get("drop_duplicates", True):
-        frame = frame.drop_duplicates()
-    for column in frame.columns:
-        cleaned_values = [
-            pd.NA if isinstance(value, str) and not value.strip() else value
-            for value in frame[column].tolist()
-        ]
-        frame[column] = pd.Series(cleaned_values, index=frame.index, dtype=object)
+        frame = _drop_duplicates_typed(frame)
     cleaned = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
     return {"records": cleaned, "rows_before": len(records), "rows_after": len(cleaned)}
 
@@ -110,14 +148,19 @@ def _analytics(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, An
     for column in frame.columns:
         values = frame[column].dropna().tolist()
         if values and all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in values):
-            series = pd.Series([float(value) for value in values], dtype="float64")
-            numeric[str(column)] = {
-                "count": int(len(series)),
-                "mean": _finite_float(series.mean()),
-                "median": _finite_float(series.median()),
-                "min": _finite_float(series.min()),
-                "max": _finite_float(series.max()),
-            }
+            converted = [_finite_float(value) for value in values]
+            if any(value is None for value in converted):
+                summary = {"count": len(values), "mean": None, "median": None, "min": None, "max": None}
+            else:
+                series = pd.Series(converted, dtype="float64")
+                summary = {
+                    "count": int(len(series)),
+                    "mean": _finite_float(series.mean()),
+                    "median": _finite_float(series.median()),
+                    "min": _finite_float(series.min()),
+                    "max": _finite_float(series.max()),
+                }
+            numeric[str(column)] = summary
         else:
             categorical_columns.append(column)
     categories: dict[str, Any] = {}
@@ -131,7 +174,7 @@ def _analytics(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, An
 
 def _quality(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]:
     frame = _frame(records)
-    duplicates = int(frame.duplicated().sum()) if len(frame.columns) else 0
+    duplicates = int(sum(_duplicate_mask(frame))) if len(frame.columns) else 0
     unique_columns = bool(frame.columns.is_unique)
     return {
         "passed": duplicates == 0 and unique_columns,
