@@ -32,12 +32,12 @@ Open http://127.0.0.1:8000.
 - Phase 1: React/Vite frontend, NestJS control plane and FastAPI compatibility facade — implemented; CI build checks pass.
 - Phase 2: shared data operations and legacy route extraction — implemented; regression tests in CI.
 - Phase 3: SQLAlchemy/Alembic operational schema, MongoDB document repository and Redis adapters — foundation implemented; PostgreSQL and Redis service integration tests are now in CI.
-- Phase 4: LangGraph deterministic data-quality workflow — initial slice implemented; CrewAI specialist runtime and optional Ollama inference remain future work.
+- Phase 4: LangGraph deterministic data-quality workflow — initial slice implemented; CrewAI specialist runtime remains future work; local Ollama chat is delivered through the model gateway.
 - Phase 5: independent deterministic agent runtime — four executable specialists; broader agent coverage remains future work.
 - Phase 6: PostgreSQL durable job lifecycle, JWT-protected project/job API, owner-scoped status/cancellation and live PostgreSQL integration — merged to main in PR #13.
 - Phase 7: Redis Streams consumer groups, lease-aware workers, retries, dead-letter handling and PostgreSQL recovery polling — merged to main in PR #18.
-- Phase 8: identity API foundation (PostgreSQL users, registration/login, rotating refresh sessions, logout, password change and role-guarded admin listing) — under review in PR #24; email verification, credential rate limiting and operator bootstrap for the first admin remain pending.
-- Phase 9: staged deployment and production hardening — pending.
+- Phase 8: identity API foundation (PostgreSQL users, registration/login, rotating refresh sessions, logout, password change and role-guarded admin listing) — merged to main in PR #24; email verification, credential rate limiting and operator bootstrap for the first admin remain pending.
+- Phase 9: authenticated Ollama model discovery and synchronous local chat — under review in PR #25; remote providers and streaming remain pending.\n- Phase 10: staged deployment and production hardening — pending.
 
 ### Run the LangGraph workflow API
 The AI/data plane exposes a synchronous JSON-record workflow for bounded inputs (up to 10,000 rows):
@@ -104,3 +104,19 @@ docker compose up --build --scale worker=3
 Each container generates a distinct consumer identity unless `WORKER_ID` is explicitly configured. The current worker supports the `data_quality` job type; other job types are rejected by the API or dead-lettered if inserted outside the API.
 
 See `docs/architecture/STACK_MIGRATION.md`. Do not treat planned agents as implemented. Render free instances have resource and ephemeral-storage limits; the complete distributed topology needs separately provisioned services.
+
+
+### Local Ollama model gateway (Phase 9)
+
+The authenticated AI/data plane exposes:
+- `GET /api/models` — list models installed in the configured Ollama service.
+- `POST /api/models/chat` — send a bounded conversation to an installed model.
+
+Ollama is an optional Compose profile and is not started by the default stack. Start it explicitly, then pull a model:
+
+```bash
+docker compose --profile models up --build -d
+docker compose exec ollama ollama pull qwen2.5:3b
+```
+
+The web workbench discovers installed models and reports provider-unavailable states. Chat is currently synchronous; streaming and remote model providers are follow-up work. Model weights are not silently downloaded by Compose.
