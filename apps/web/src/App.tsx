@@ -63,7 +63,12 @@ export default function App() {
   const [displayName, setDisplayName] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authReady, setAuthReady] = useState(false);
-  const [registry, setRegistry] = useState<Registry | null>(null);\n  const [models, setModels] = useState<Model[]>([]);\n  const [selectedModel, setSelectedModel] = useState("");\n  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);\n  const [chatInput, setChatInput] = useState("");\n  const [chatBusy, setChatBusy] = useState(false);
+  const [registry, setRegistry] = useState<Registry | null>(null);
+  const [models, setModels] = useState<Model[]>([]);
+  const [selectedModel, setSelectedModel] = useState("");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatBusy, setChatBusy] = useState(false);
   const [project, setProject] = useState<Project | null>(null);
   const [projectName, setProjectName] = useState("My first workspace");
   const [taskText, setTaskText] = useState("");
