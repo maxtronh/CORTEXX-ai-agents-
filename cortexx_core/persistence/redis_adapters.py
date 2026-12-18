@@ -67,6 +67,8 @@ class QueueAdapter:
         batches = await self.client.xreadgroup(
             self.group, consumer, {self.stream: ">"}, count=count, block=block_ms,
         )
+        if not batches:
+            return []
         return [message for _, messages in batches for message in messages]
 
     async def claim_pending(
