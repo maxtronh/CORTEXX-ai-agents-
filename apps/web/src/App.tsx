@@ -301,12 +301,14 @@ export default function App() {
       );
       setChatMessages(current => [...current, savedUserMessage].slice(-40));
 
-      streamingMessageId = "stream-" + crypto.randomUUID();
-      setChatMessages(current => [...current, {
-        id: streamingMessageId ?? undefined,
+      const placeholderId = "stream-" + crypto.randomUUID();
+      streamingMessageId = placeholderId;
+      const placeholder: ChatMessage = {
+        id: placeholderId,
         role: "assistant",
         content: "Connecting to Ollama…",
-      }].slice(-40));
+      };
+      setChatMessages(current => [...current, placeholder].slice(-40));
 
       const response = await fetch(apiBase + "/api/models/chat/stream", {
         method: "POST",
