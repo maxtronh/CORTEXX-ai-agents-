@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 
 
 class AgentTask(BaseModel):
-    agent_id: str = Field(pattern=r"^A\\d{2}$")
+    agent_id: str = Field(pattern=r"^A\d{2}$")
     records: list[dict[str, Any]] = Field(min_length=1, max_length=10_000)
     parameters: dict[str, Any] = Field(default_factory=dict)
 
@@ -32,7 +32,7 @@ def _normalized_unique_columns(columns: list[Any]) -> list[str]:
     used: set[str] = set()
     normalized: list[str] = []
     for index, name in enumerate(columns):
-        base = re.sub(r"\\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
+        base = re.sub(r"\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
         candidate = base
         suffix = 2
         while candidate in used:
