@@ -12,7 +12,9 @@ type Session = { access_token: string; refresh_token: string; expires_in: number
 type Agent = { id: string; name: string; domain: string; status: "implemented" | "planned" };
 type Registry = { total: number; implemented: number; agents: Agent[] };
 type Model = { name: string; size: number | null; modified_at?: string | null };
-type ChatMessage = { role: "user" | "assistant"; content: string };
+type ChatMessage = { id?: string; role: "user" | "assistant"; content: string; created_at?: string };
+type ChatSession = { id: string; title: string; project_id: string | null; status: string; created_at: string; updated_at: string };
+type ChatSessionDetail = ChatSession & { messages: ChatMessage[] };
 type Project = { id: string; name: string; status: string };
 type Job = {
   id: string; project_id: string; job_type: string; status: string;
@@ -67,7 +69,7 @@ export default function App() {
   const [registry, setRegistry] = useState<Registry | null>(null);
   const [models, setModels] = useState<Model[]>([]);
   const [selectedModel, setSelectedModel] = useState("");
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);\n  const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);\n  const [currentChatSessionId, setCurrentChatSessionId] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
   const [project, setProject] = useState<Project | null>(null);
@@ -126,7 +128,43 @@ export default function App() {
     }
   }, [token]);
 
-  useEffect(() => { if (token) { void loadRegistry(); void loadModels(); } }, [token, loadRegistry, loadModels]);
+  const loadChatSessions = useCallback(async () => {
+    try {
+      const data = await api<ChatSession[]>("/api/workbench/sessions", token);
+      setChatSessions(data);
+      setCurrentChatSessionId(current => current ?? data[0]?.id ?? null);
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not load chat history." });
+    }
+  }, [token]);
+
+  const loadJobs = useCallback(async () => {
+    try {
+      const data = await api<Job[]>("/api/jobs?limit=100", token);
+      setJobs(data);
+      setSelectedJob(current => current ?? data[0]?.id ?? null);
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not load job history." });
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (token) {
+      void loadRegistry();
+      void loadModels();
+      void loadChatSessions();
+      void loadJobs();
+    }
+  }, [token, loadRegistry, loadModels, loadChatSessions, loadJobs]);
+
+  useEffect(() => {
+    if (!token || !currentChatSessionId) { setChatMessages([]); return; }
+    let active = true;
+    void api<ChatSessionDetail>(`/api/workbench/sessions/${encodeURIComponent(currentChatSessionId)}`, token)
+      .then(data => { if (active) setChatMessages(data.messages); })
+      .catch(error => { if (active) setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not load conversation." }); });
+    return () => { active = false; };
+  }, [token, currentChatSessionId]);
 
   const rememberJob = useCallback((job: Job) => {
     setJobs(current => [job, ...current.filter(item => item.id !== job.id)].slice(0, 20));
