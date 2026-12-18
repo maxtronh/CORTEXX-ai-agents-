@@ -37,7 +37,7 @@ Open http://127.0.0.1:8000.
 - Phase 6: PostgreSQL durable job lifecycle, JWT-protected project/job API, owner-scoped status/cancellation and live PostgreSQL integration — merged to main in PR #13.
 - Phase 7: Redis Streams consumer groups, lease-aware workers, retries, dead-letter handling and PostgreSQL recovery polling — merged to main in PR #18.
 - Phase 8: identity API foundation (PostgreSQL users, registration/login, rotating refresh sessions, logout, password change and role-guarded admin listing) — merged to main in PR #24; email verification, credential rate limiting and operator bootstrap for the first admin remain pending.
-- Phase 9: authenticated Ollama model discovery and synchronous local chat — under review in PR #25; remote providers and streaming remain pending.\n- Phase 10: staged deployment and production hardening — pending.
+- Phase 9: authenticated Ollama model discovery and local chat — merged to main in PR #25; remote model providers remain pending.\n- Phase 10: staged deployment and production hardening — pending.
 
 ### Run the LangGraph workflow API
 The AI/data plane exposes a synchronous JSON-record workflow for bounded inputs (up to 10,000 rows):
@@ -130,7 +130,7 @@ Authenticated workbench APIs persist sessions and messages in PostgreSQL:
 - `POST /api/workbench/sessions/{session_id}/messages`
 - `GET /api/projects` and `GET /api/jobs` restore owner-scoped workspace and task history.
 
-Session and message queries enforce account ownership. Chat history is restored after signing in; assistant messages are saved only after a successful Ollama response. Model streaming and remote providers remain follow-up work.
+Session and message queries enforce account ownership. Chat history is restored after signing in; assistant messages are saved only after the Ollama stream completes successfully. Remote providers and streamed agent/job event timelines remain follow-up work.
 
 
 ### Streaming local-model chat
