@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import {
   Activity, ArrowDownToLine, Bot, ChevronDown, CircleAlert, CircleCheck,
   Clock3, Command, Database, FileCode2, FolderKanban, LayoutDashboard, LogOut,
-  Menu, Plus, RefreshCw, Send, ShieldCheck, Square,
+  Menu, MessageSquare, Plus, RefreshCw, Send, ShieldCheck, Square,
   TerminalSquare, Workflow, X,
 } from "lucide-react";
 
@@ -11,6 +11,8 @@ type User = { id: string; email: string; display_name: string; role: string };
 type Session = { access_token: string; refresh_token: string; expires_in: number; user: User };
 type Agent = { id: string; name: string; domain: string; status: "implemented" | "planned" };
 type Registry = { total: number; implemented: number; agents: Agent[] };
+type Model = { name: string; size: number | null; modified_at?: string | null };
+type ChatMessage = { role: "user" | "assistant"; content: string };
 type Project = { id: string; name: string; status: string };
 type Job = {
   id: string; project_id: string; job_type: string; status: string;
@@ -25,6 +27,7 @@ const apiBase = (import.meta.env.VITE_CONTROL_API_URL ?? "http://localhost:3000"
 const refreshKey = "timelore.refresh-token";
 const navItems = [
   { id: "workspace", label: "Workspace", icon: LayoutDashboard },
+  { id: "chat", label: "AI Chat", icon: MessageSquare },
   { id: "agents", label: "Agent registry", icon: Bot },
   { id: "runs", label: "Task runs", icon: Activity },
 ] as const;
@@ -62,6 +65,11 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [registry, setRegistry] = useState<Registry | null>(null);
+  const [models, setModels] = useState<Model[]>([]);
+  const [selectedModel, setSelectedModel] = useState("");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatBusy, setChatBusy] = useState(false);
   const [project, setProject] = useState<Project | null>(null);
   const [projectName, setProjectName] = useState("My first workspace");
   const [taskText, setTaskText] = useState("");
@@ -106,7 +114,19 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => { if (token) void loadRegistry(); }, [token, loadRegistry]);
+  const loadModels = useCallback(async () => {
+    try {
+      const data = await api<{ provider: string; available: boolean; models: Model[] }>("/api/models", token);
+      setModels(data.models);
+      setSelectedModel(current => current || data.models[0]?.name || "");
+      if (!data.models.length) setNotice({ kind: "info", text: "Ollama is connected but no models are installed. Pull a model into the Ollama service to enable chat." });
+    } catch (error) {
+      setModels([]);
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Ollama model service is unavailable." });
+    }
+  }, [token]);
+
+  useEffect(() => { if (token) { void loadRegistry(); void loadModels(); } }, [token, loadRegistry, loadModels]);
 
   const rememberJob = useCallback((job: Job) => {
     setJobs(current => [job, ...current.filter(item => item.id !== job.id)].slice(0, 20));
@@ -189,6 +209,28 @@ export default function App() {
     } finally { setBusy(false); }
   }
 
+  async function sendChat(event: FormEvent) {
+    event.preventDefault();
+    const prompt = chatInput.trim();
+    if (!prompt || !selectedModel || chatBusy) return;
+    const outgoing = [...chatMessages, { role: "user" as const, content: prompt }].slice(-20);
+    setChatMessages(outgoing);
+    setChatInput("");
+    setChatBusy(true);
+    setNotice(null);
+    try {
+      const response = await api<{ model: string; message: ChatMessage }>("/api/models/chat", token, {
+        method: "POST",
+        body: JSON.stringify({ model: selectedModel, messages: outgoing.slice(-16), temperature: 0.2, num_predict: 1024 }),
+      });
+      setChatMessages(current => [...current, response.message].slice(-40));
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Model request failed." });
+    } finally {
+      setChatBusy(false);
+    }
+  }
+
   async function cancelJob(job: Job) {
     try {
       const updated = await api<Job>(`/api/jobs/${encodeURIComponent(job.id)}`, token, { method: "DELETE" });
@@ -242,6 +284,16 @@ export default function App() {
             {jobs.length ? <div className="run-list">{jobs.slice(0,5).map(job => <button key={job.id} className="run-row" onClick={() => {setSelectedJob(job.id);setActiveNav("runs");}}><span className={`run-dot ${statusTone(job.status)}`}/><span className="run-info"><strong>Data quality analysis</strong><small>{job.id.slice(0,8)} · {new Date(job.created_at).toLocaleString()}</small></span><Status status={job.status}/></button>)}</div> : <EmptyState icon={<Activity/>} title="No task runs yet" body="Submitted jobs will appear here with live status and results."/>}
           </section>
         </div>}
+      </section>}
+      {activeNav === "chat" && <section className="view chat-view">
+        <div className="view-heading"><div><div className="eyebrow">LOCAL MODEL WORKSPACE <span>·</span> OLLAMA PROVIDER</div><h1>Talk to your <em>models</em></h1><p>Authenticated requests go through the NestJS gateway to the Ollama provider. Conversation history is kept in this browser session only.</p></div></div>
+        <section className="panel chat-panel">
+          <div className="panel-title"><div><span className="section-kicker">MODEL SESSION</span><h2>Assistant chat</h2></div><div className="model-picker"><label htmlFor="model-select">MODEL</label><select id="model-select" value={selectedModel} onChange={e => setSelectedModel(e.target.value)}><option value="">Select installed model</option>{models.map(model => <option key={model.name} value={model.name}>{model.name}</option>)}</select><button className="icon-button" onClick={() => void loadModels()} aria-label="Refresh installed models"><RefreshCw size={15}/></button></div></div>
+          {!models.length ? <EmptyState icon={<Bot/>} title="No Ollama model available" body="Start the optional models profile and install a model. The UI will not simulate a response while the provider is offline."/> :
+            <div className="chat-thread">{chatMessages.length ? chatMessages.map((message,index) => <div className={`chat-message ${message.role}`} key={index}><span>{message.role==="user"?"YOU":"TIMELORE"}</span><p>{message.content}</p></div>) : <EmptyState icon={<MessageSquare/>} title="Start a conversation" body="Choose an installed local model and send a prompt. Responses are generated by Ollama, not canned demo text."/>}{chatBusy && <div className="chat-message assistant pending"><span>TIMELORE</span><p>Waiting for model response…</p></div>}</div>}
+          <form className="chat-composer" onSubmit={sendChat}><textarea value={chatInput} onChange={e=>setChatInput(e.target.value)} rows={2} maxLength={8000} placeholder={models.length?"Ask your local model…":"Install a model to enable chat."} disabled={!models.length || chatBusy}/><button disabled={!models.length || !chatInput.trim() || chatBusy}><Send size={15}/>{chatBusy?"Generating…":"Send"}</button></form>
+          <div className="chat-foot"><span><i/> {models.length} installed model{models.length===1?"":"s"}</span><span>MAX OUTPUT 2,048 TOKENS · SESSION-ONLY HISTORY</span></div>
+        </section>
       </section>}
       {activeNav === "agents" && <section className="view">
         <div className="view-heading"><div><div className="eyebrow">CAPABILITY REGISTRY</div><h1>Specialist <em>agents</em></h1><p>Registry status is read from the running AI service; planned roles are not presented as executable.</p></div></div>
