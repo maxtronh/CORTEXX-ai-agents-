@@ -57,6 +57,7 @@ class JobResponse(BaseModel):
     started_at: Any
     completed_at: Any
     cancel_requested_at: Any
+    next_attempt_at: Any
 
 
 @router.post("/projects", response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
