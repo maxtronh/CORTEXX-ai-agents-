@@ -8,6 +8,7 @@ class FakeStreamClient:
         self.entries = []
         self.group_calls = []
         self.acked = []
+        self.claim_start_ids = []
 
     async def xadd(self, stream, fields, maxlen=None, approximate=True):
         self.entries.append((stream, fields, maxlen, approximate))
@@ -21,6 +22,7 @@ class FakeStreamClient:
         return [(next(iter(streams)), [("0-1", {"job_id": "job-1", "job_type": "data_quality"})])]
 
     async def xautoclaim(self, stream, group, consumer, min_idle_time, start_id, count):
+        self.claim_start_ids.append(start_id)
         return ("0-2", [("0-1", {"job_id": "job-1"})], [])
 
     async def xack(self, stream, group, message_id):
@@ -40,12 +42,14 @@ async def test_redis_stream_group_publish_read_reclaim_ack_and_dead_letter():
 
     message_id = await queue.enqueue(job_id="job-1", job_type="data_quality")
     assert message_id == "0-1"
-    assert client.entries[-1][2:] == (10_000, True)
+    assert client.entries[-1][2] is None
 
     fresh = await queue.read_new(consumer="worker-a")
     assert fresh[0][1]["job_id"] == "job-1"
     pending = await queue.claim_pending(consumer="worker-b")
     assert pending[0][0] == "0-1"
+    await queue.claim_pending(consumer="worker-b")
+    assert client.claim_start_ids == ["0-0", "0-2"]
     assert await queue.acknowledge("0-1") == 1
 
     dead_id = await queue.dead_letter(
