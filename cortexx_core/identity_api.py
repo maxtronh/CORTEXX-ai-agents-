@@ -11,7 +11,7 @@ from typing import Any
 from uuid import uuid4
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status\nfrom fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -127,7 +127,7 @@ def _session_payload(user: User, refresh_token: str) -> dict[str, Any]:
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(body: RegisterBody, session=Depends(get_session)):
     email = _normalize_email(body.email)
-    user = User(email=email, display_name=body.display_name.strip(), password_hash=_hash_password(body.password), role="user")
+    user = User(email=email, display_name=body.display_name.strip(), password_hash=await run_in_threadpool(_hash_password, body.password), role="user")
     refresh_token = _new_refresh_token()
     session.add(user)
     try:
@@ -146,7 +146,7 @@ async def login(body: Credentials, session=Depends(get_session)):
     email = _normalize_email(body.email)
     result = await session.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
-    if user is None or not user.is_active or not _verify_password(body.password, user.password_hash):
+    if user is None or not user.is_active or not await run_in_threadpool(_verify_password, body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password", headers={"WWW-Authenticate": "Bearer"})
     refresh_token = _new_refresh_token()
     session.add(_issue_refresh(user.id, refresh_token))
@@ -205,9 +205,9 @@ async def me(user_id: str = Depends(authenticated_user), claims: dict[str, Any] 
 async def change_password(body: PasswordChangeBody, user_id: str = Depends(authenticated_user), session=Depends(get_session)):
     result = await session.execute(select(User).where(User.id == user_id, User.is_active.is_(True)))
     user = result.scalar_one_or_none()
-    if user is None or not _verify_password(body.current_password, user.password_hash):
+    if user is None or not await run_in_threadpool(_verify_password, body.current_password, user.password_hash):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
-    user.password_hash = _hash_password(body.new_password)
+    user.password_hash = await run_in_threadpool(_hash_password, body.new_password)
     await session.execute(
         update(RefreshSession)
         .where(RefreshSession.user_id == user_id, RefreshSession.revoked_at.is_(None))
