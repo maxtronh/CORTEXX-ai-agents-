@@ -6,7 +6,7 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from cortexx_core.api_auth import authenticated_user
 
@@ -24,6 +24,13 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=32)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     num_predict: int = Field(default=1024, ge=1, le=2048)
+
+    @field_validator("model")
+    @classmethod
+    def reject_parent_path_segments(cls, value: str) -> str:
+        if any(segment == ".." for segment in value.split("/")):
+            raise ValueError("model identifier contains an invalid path segment")
+        return value
 
 
 class OllamaProvider:
