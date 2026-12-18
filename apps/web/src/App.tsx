@@ -74,7 +74,6 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const selected = jobs.find(job => job.id === selectedJob) ?? jobs[0] ?? null;
-  const implementedAgents = registry?.agents.filter(agent => agent.status === "implemented") ?? [];
 
   const applySession = useCallback((session: Session) => {
     setToken(session.access_token);
