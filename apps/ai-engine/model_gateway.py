@@ -133,23 +133,23 @@ class OllamaProvider:
                     try:
                         event = json.loads(line)
                     except json.JSONDecodeError:
-                        yield json.dumps({"error": "Ollama returned an invalid stream event"}) + "\\n"
+                        yield json.dumps({"error": "Ollama returned an invalid stream event"}) + "\n"
                         return
                     message = event.get("message") if isinstance(event, dict) else None
                     content = message.get("content") if isinstance(message, dict) else None
                     if isinstance(content, str) and content:
-                        yield json.dumps({"content": content, "done": False}) + "\\n"
+                        yield json.dumps({"content": content, "done": False}) + "\n"
                     if isinstance(event, dict) and event.get("done") is True:
                         completed = True
                         yield json.dumps({
                             "content": "", "done": True,
                             "model": event.get("model", request.model),
-                        }) + "\\n"
+                        }) + "\n"
                         return
                 if not completed:
-                    yield json.dumps({"error": "Ollama stream ended before completion"}) + "\\n"
+                    yield json.dumps({"error": "Ollama stream ended before completion"}) + "\n"
             except httpx.HTTPError:
-                yield json.dumps({"error": "Ollama stream was interrupted"}) + "\\n"
+                yield json.dumps({"error": "Ollama stream was interrupted"}) + "\n"
             finally:
                 await upstream.aclose()
                 await client.aclose()
