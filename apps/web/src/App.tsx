@@ -140,6 +140,15 @@ export default function App() {
     }
   }, [token]);
 
+  const loadProjects = useCallback(async () => {
+    try {
+      const data = await api<Project[]>("/api/projects", token);
+      setProject(current => current ?? data[0] ?? null);
+    } catch (error) {
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "Could not load projects." });
+    }
+  }, [token]);
+
   const loadJobs = useCallback(async () => {
     try {
       const data = await api<Job[]>("/api/jobs?limit=100", token);
@@ -156,8 +165,9 @@ export default function App() {
       void loadModels();
       void loadChatSessions();
       void loadJobs();
+      void loadProjects();
     }
-  }, [token, loadRegistry, loadModels, loadChatSessions, loadJobs]);
+  }, [token, loadRegistry, loadModels, loadChatSessions, loadJobs, loadProjects]);
 
   useEffect(() => {
     if (!token || !currentChatSessionId) { setChatMessages([]); return; }
