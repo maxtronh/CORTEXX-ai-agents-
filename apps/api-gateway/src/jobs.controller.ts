@@ -65,6 +65,13 @@ export class JobsController {
     );
   }
 
+  @Get("jobs")
+  listJobs(
+    @Headers("authorization") authorization: string | undefined,
+  ) {
+    return this.forward("/api/jobs", "GET", authorization);
+  }
+
   @Get("jobs/:jobId")
   getJob(
     @Param("jobId") jobId: string,
