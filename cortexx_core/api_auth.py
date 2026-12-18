@@ -19,8 +19,8 @@ async def authenticated_claims(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="JWT authentication is not configured")
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Bearer token required", headers={"WWW-Authenticate": "Bearer"})
-    issuer = os.getenv("CORTEXX_JWT_ISSUER", "cortexx-ai-workforce")
-    audience = os.getenv("CORTEXX_JWT_AUDIENCE", "cortexx-api")
+    issuer = os.getenv("CORTEXX_JWT_ISSUER")
+    audience = os.getenv("CORTEXX_JWT_AUDIENCE")
     try:
         claims = jwt.decode(
             credentials.credentials,
@@ -28,7 +28,11 @@ async def authenticated_claims(
             algorithms=["HS256"],
             issuer=issuer,
             audience=audience,
-            options={"require": ["sub", "exp", "iat", "iss", "aud"], "verify_iss": True, "verify_aud": True},
+            options={
+                "require": ["sub", "exp"],
+                "verify_iss": bool(os.getenv("CORTEXX_JWT_ISSUER")),
+                "verify_aud": bool(os.getenv("CORTEXX_JWT_AUDIENCE")),
+            },
         )
         subject = claims.get("sub")
         if not isinstance(subject, str) or not subject or len(subject) > 128:
