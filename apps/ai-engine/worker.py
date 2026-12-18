@@ -7,6 +7,8 @@ import signal
 import time
 from uuid import uuid4
 
+from redis.exceptions import RedisError
+
 from cortexx_core.persistence.postgres import JobRepository, make_engine, make_session_factory
 from cortexx_core.persistence.redis_adapters import QueueAdapter, create_redis_client
 from workflows import run_data_quality_workflow
@@ -104,18 +106,24 @@ async def process_job(
             )
             latest = await repo.get_owned(job_id=job.id, owner_id=job.owner_id)
         if failed and latest and latest.status == "failed":
-            await queue.dead_letter(
-                job_id=job.id, job_type=job.job_type,
-                error_code=latest.error_code or "JOB_FAILED",
-                error_message=latest.error_message or "Job exhausted its attempts",
-            )
+            try:
+                await queue.dead_letter(
+                    job_id=job.id, job_type=job.job_type,
+                    error_code=latest.error_code or "JOB_FAILED",
+                    error_message=latest.error_message or "Job exhausted its attempts",
+                )
+            except RedisError:
+                logger.exception("Could not publish dead-letter event for job %s", job.id)
         return failed
     finally:
         stop_heartbeat.set()
         if not heartbeat_task.done():
             await heartbeat_task
         if message_id:
-            await queue.acknowledge(message_id)
+            try:
+                await queue.acknowledge(message_id)
+            except RedisError:
+                logger.exception("Could not acknowledge Redis message %s", message_id)
 
 
 async def run_worker(stop_event: asyncio.Event) -> None:
@@ -125,27 +133,37 @@ async def run_worker(stop_event: asyncio.Event) -> None:
     queue = QueueAdapter(redis_client)
     worker_id = os.getenv("WORKER_ID") or f"worker-{uuid4().hex[:12]}"
     try:
-        await queue.ping()
-        await queue.ensure_group()
-        logger.info("Worker %s started; consumer group=%s", worker_id, queue.group)
+        logger.info("Worker %s starting; consumer group=%s", worker_id, queue.group)
         last_reclaim = 0.0
+        group_ready = False
         while not stop_event.is_set():
             now = time.monotonic()
-            if now - last_reclaim >= 30:
-                pending = await queue.claim_pending(
-                    consumer=worker_id, min_idle_ms=RECLAIM_IDLE_MS, count=10,
-                )
-                for message_id, fields in pending:
-                    if stop_event.is_set():
-                        break
-                    await process_job(
-                        session_factory=session_factory, queue=queue,
-                        worker_id=worker_id, job_id=fields.get("job_id"),
-                        message_id=message_id,
+            messages = []
+            redis_available = False
+            try:
+                if not group_ready:
+                    await queue.ping()
+                    await queue.ensure_group()
+                    group_ready = True
+                if now - last_reclaim >= 30:
+                    pending = await queue.claim_pending(
+                        consumer=worker_id, min_idle_ms=RECLAIM_IDLE_MS, count=10,
                     )
-                last_reclaim = now
+                    for message_id, fields in pending:
+                        if stop_event.is_set():
+                            break
+                        await process_job(
+                            session_factory=session_factory, queue=queue,
+                            worker_id=worker_id, job_id=fields.get("job_id"),
+                            message_id=message_id,
+                        )
+                    last_reclaim = now
+                messages = await queue.read_new(consumer=worker_id, count=10, block_ms=5_000)
+                redis_available = True
+            except RedisError:
+                group_ready = False
+                logger.exception("Redis unavailable; falling back to PostgreSQL polling")
 
-            messages = await queue.read_new(consumer=worker_id, count=10, block_ms=5_000)
             if messages:
                 for message_id, fields in messages:
                     if stop_event.is_set():
@@ -156,11 +174,13 @@ async def run_worker(stop_event: asyncio.Event) -> None:
                         message_id=message_id,
                     )
             else:
-                # PostgreSQL polling is the recovery path if a Redis notification was lost.
+                # PostgreSQL polling is the recovery path if Redis is down or an event was lost.
                 await process_job(
                     session_factory=session_factory, queue=queue,
                     worker_id=worker_id, job_id=None, message_id=None,
                 )
+                if not redis_available:
+                    await asyncio.sleep(5)
     finally:
         logger.info("Worker %s shutting down", worker_id)
         await redis_client.aclose()
