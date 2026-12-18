@@ -50,18 +50,23 @@ async def process_job(
                 return
             except TimeoutError:
                 pass
-            async with session_factory() as heartbeat_session:
-                repo = JobRepository(heartbeat_session)
-                if await repo.is_cancel_requested(job_id=job.id, lease_token=job.lease_token):
-                    # Keep the lease alive until the current non-interruptible workflow returns.
-                    logger.info("Cancellation requested for job %s", job.id)
-                if not await repo.heartbeat(
-                    job_id=job.id, lease_token=job.lease_token,
-                    lease_seconds=LEASE_SECONDS, progress=10,
-                ):
-                    heartbeat_lost.set()
-                    logger.warning("Lease lost for job %s", job.id)
-                    return
+            try:
+                async with session_factory() as heartbeat_session:
+                    repo = JobRepository(heartbeat_session)
+                    if await repo.is_cancel_requested(job_id=job.id, lease_token=job.lease_token):
+                        # Keep the lease alive until the current non-interruptible workflow returns.
+                        logger.info("Cancellation requested for job %s", job.id)
+                    if not await repo.heartbeat(
+                        job_id=job.id, lease_token=job.lease_token,
+                        lease_seconds=LEASE_SECONDS, progress=10,
+                    ):
+                        heartbeat_lost.set()
+                        logger.warning("Lease lost for job %s", job.id)
+                        return
+            except Exception:
+                heartbeat_lost.set()
+                logger.exception("Heartbeat failed for job %s", job.id)
+                return
 
     heartbeat_task = asyncio.create_task(heartbeat_loop())
     try:
@@ -73,7 +78,7 @@ async def process_job(
         result = await asyncio.to_thread(run_data_quality_workflow, records, source_name)
 
         stop_heartbeat.set()
-        await heartbeat_task
+        await asyncio.gather(heartbeat_task, return_exceptions=True)
         if heartbeat_lost.is_set():
             return False
         async with session_factory() as session:
@@ -95,7 +100,7 @@ async def process_job(
     except Exception as exc:
         logger.exception("Job %s failed", job.id)
         stop_heartbeat.set()
-        await heartbeat_task
+        await asyncio.gather(heartbeat_task, return_exceptions=True)
         retry_delay = min(300, 2 ** max(0, job.attempt_count - 1))
         async with session_factory() as session:
             repo = JobRepository(session)
@@ -118,7 +123,7 @@ async def process_job(
     finally:
         stop_heartbeat.set()
         if not heartbeat_task.done():
-            await heartbeat_task
+            await asyncio.gather(heartbeat_task, return_exceptions=True)
         if message_id:
             try:
                 await queue.acknowledge(message_id)
