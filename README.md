@@ -63,4 +63,24 @@ The AI-engine container applies Alembic migrations before starting. Its host por
 
 The endpoints return `202 Accepted` for job submission. PostgreSQL is the durable source of truth; Redis dispatch and worker execution are Phase 7 and are not yet connected to this API, so jobs remain queued until workers are implemented.
 
+
+### Redis Streams workers (Phase 7)
+
+The Compose stack now includes a separate worker service. Job submission writes a wake-up event to Redis Stream `cortexx:jobs`; workers use consumer group `cortexx-workers`. PostgreSQL remains authoritative for job state and worker leases.
+
+- Consumer groups distribute new stream messages across worker instances.
+- Workers reclaim stale pending messages with `XAUTOCLAIM`.
+- Every execution must obtain a PostgreSQL lease; the Redis message alone never grants execution rights.
+- Leases are renewed every 15 seconds with a 60-second expiry.
+- Transient failures use durable exponential retry scheduling (1, 2, 4... seconds, capped at 5 minutes); exhausted jobs are written to `cortexx:jobs:dead`.
+- Workers poll PostgreSQL when Redis has no message, recovering jobs if Redis loses an event or restarts.
+- Running cancellation is cooperative: the worker keeps its lease while the current workflow finishes, then records the cancellation.
+- Worker shutdown has a 90-second Compose grace period.
+
+Scale local workers with:
+```bash
+docker compose up --build --scale worker=3
+```
+Each container generates a distinct consumer identity unless `WORKER_ID` is explicitly configured. The current worker supports the `data_quality` job type; other job types are rejected by the API or dead-lettered if inserted outside the API.
+
 See `docs/architecture/STACK_MIGRATION.md`. Do not treat planned agents as implemented. Render free instances have resource and ephemeral-storage limits; the complete distributed topology needs separately provisioned services.
