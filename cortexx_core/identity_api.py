@@ -167,6 +167,7 @@ async def refresh(body: RefreshBody, session=Depends(get_session)):
             update(RefreshSession)
             .where(RefreshSession.user_id == old.user_id, RefreshSession.revoked_at.is_(None))
             .values(revoked_at=now)
+            .execution_options(synchronize_session=False)
         )
         await session.commit()
         raise HTTPException(status_code=401, detail="Refresh-token reuse detected; sessions revoked")
@@ -179,6 +180,7 @@ async def refresh(body: RefreshBody, session=Depends(get_session)):
         update(RefreshSession)
         .where(RefreshSession.id == old.id, RefreshSession.revoked_at.is_(None), RefreshSession.expires_at > now)
         .values(revoked_at=now, replaced_by_id=new_session.id)
+        .execution_options(synchronize_session=False)
     )
     if claim.rowcount != 1:
         await session.rollback()
@@ -199,6 +201,7 @@ async def logout(body: LogoutBody, session=Depends(get_session)):
         update(RefreshSession)
         .where(RefreshSession.token_hash == _token_hash(body.refresh_token), RefreshSession.revoked_at.is_(None))
         .values(revoked_at=utcnow())
+        .execution_options(synchronize_session=False)
     )
     await session.commit()
     return None
@@ -224,6 +227,7 @@ async def change_password(body: PasswordChangeBody, user_id: str = Depends(authe
         update(RefreshSession)
         .where(RefreshSession.user_id == user_id, RefreshSession.revoked_at.is_(None))
         .values(revoked_at=utcnow())
+        .execution_options(synchronize_session=False)
     )
     await session.commit()
     return {"status": "password_changed", "sessions_revoked": True}
