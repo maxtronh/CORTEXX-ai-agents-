@@ -79,11 +79,7 @@ def _profile(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]
 
 def _clean(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dict[str, Any]:
     frame = _frame(records)
-    frame.columns = [
-        re.sub(r"\s+", "_", str(name).strip()).lower() or f"column_{index + 1}"
-        for index, name in enumerate(frame.columns)
-    ]
-    frame = frame.loc[:, ~frame.columns.duplicated()]
+    frame.columns = _normalized_unique_columns(list(frame.columns))
     if parameters.get("drop_duplicates", True):
         frame = frame.drop_duplicates()
     for column in frame.select_dtypes(include=["object"]).columns:
