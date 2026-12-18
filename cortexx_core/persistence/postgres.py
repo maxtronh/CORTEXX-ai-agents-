@@ -298,31 +298,40 @@ class JobRepository:
                      result_payload: dict[str, Any]) -> str | None:
         """Atomically choose completed vs cancelled at the terminal transition."""
         now = utcnow()
-        cancelled = Job.cancel_requested_at.is_not(None)
-        result = await self.session.execute(
-            update(Job).where(
-                Job.id == job_id, Job.status == "running",
-                Job.lease_token == lease_token, Job.lease_expires_at > now,
-            ).execution_options(synchronize_session=False).values(
-                status=case((cancelled, "cancelled"), else_="completed"),
-                progress=case((cancelled, Job.progress), else_=100),
-                error_code=case((cancelled, "CANCELLED"), else_=None),
-                error_message=case(
-                    (cancelled, "Cancellation acknowledged by worker"),
-                    else_=None,
-                ),
-                completed_at=now, lease_owner=None, lease_token=None,
-                lease_expires_at=None, updated_at=now,
-            ).returning(Job.status)
+        selected = await self.session.execute(
+            select(Job).where(
+                Job.id == job_id,
+                Job.status == "running",
+                Job.lease_token == lease_token,
+            ).with_for_update()
         )
-        terminal_status = result.scalar_one_or_none()
-        if terminal_status == "completed":
-            await self.session.execute(
-                update(Job).where(Job.id == job_id, Job.status == "completed")
-                .execution_options(synchronize_session=False).values(result=result_payload)
-            )
+        job = selected.scalar_one_or_none()
+        if job is None or job.lease_expires_at is None:
+            return None
+        lease_expires_at = job.lease_expires_at
+        if lease_expires_at.tzinfo is None:
+            lease_expires_at = lease_expires_at.replace(tzinfo=timezone.utc)
+        if lease_expires_at <= now:
+            return None
+
+        cancelled = job.cancel_requested_at is not None
+        job.status = "cancelled" if cancelled else "completed"
+        if not cancelled:
+            job.progress = 100
+            job.result = result_payload
+            job.error_code = None
+            job.error_message = None
+        else:
+            job.error_code = "CANCELLED"
+            job.error_message = "Cancellation acknowledged by worker"
+        job.completed_at = now
+        job.lease_owner = None
+        job.lease_token = None
+        job.lease_expires_at = None
+        job.updated_at = now
         await self.session.commit()
-        return terminal_status
+        await self.session.refresh(job)
+        return job.status
 
     async def complete(self, *, job_id: str, lease_token: str,
                        result_payload: dict[str, Any]) -> bool:
