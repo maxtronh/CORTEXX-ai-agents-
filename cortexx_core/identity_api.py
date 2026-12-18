@@ -11,7 +11,8 @@ from typing import Any
 from uuid import uuid4
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status\nfrom fastapi.concurrency import run_in_threadpool
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
