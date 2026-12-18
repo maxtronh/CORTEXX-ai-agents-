@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
-  Activity, ArrowDownToLine, Bot, Check, ChevronDown, CircleAlert, CircleCheck,
+  Activity, ArrowDownToLine, Bot, ChevronDown, CircleAlert, CircleCheck,
   Clock3, Command, Database, FileCode2, FolderKanban, LayoutDashboard, LogOut,
-  Menu, MessageSquare, Play, Plus, RefreshCw, Send, ShieldCheck, Square,
+  Menu, Plus, RefreshCw, Send, ShieldCheck, Square,
   TerminalSquare, Workflow, X,
 } from "lucide-react";
 
@@ -179,7 +179,7 @@ export default function App() {
       const job = await api<Job>(`/api/projects/${encodeURIComponent(project.id)}/jobs`, token, {
         method: "POST",
         headers: { "Idempotency-Key": idempotencyKey },
-        body: JSON.stringify({ job_type: "data_quality", payload: { records, source_name: "timelore-workbench.json" }, max_attempts: 3 }),
+        body: JSON.stringify({ job_type: "data_quality", payload: { records, source_name: "timelore-workbench.json", description: taskText.trim() }, max_attempts: 3 }),
       });
       rememberJob(job);
       setTaskText("");
