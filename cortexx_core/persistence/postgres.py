@@ -166,3 +166,114 @@ class JobRepository:
             select(Job).where(Job.id == job_id, Job.owner_id == owner_id)
         )
         return result.scalar_one_or_none()
+
+
+    async def claim_next(self, *, worker_id: str, lease_seconds: int = 60) -> Job | None:
+        """Atomically lease the oldest queued job or reclaim an expired running lease."""
+        if not worker_id or len(worker_id) > 128:
+            raise ValueError("worker_id must contain 1-128 characters")
+        if not 5 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 5 and 3600")
+        now = utcnow()
+        eligible = or_(
+            Job.status == "queued",
+            (Job.status == "running") & (Job.lease_expires_at < now),
+        )
+        candidate = await self.session.execute(
+            select(Job.id).where(Job.attempt_count < Job.max_attempts, eligible)
+            .order_by(Job.created_at, Job.id).limit(1).with_for_update(skip_locked=True)
+        )
+        job_id = candidate.scalar_one_or_none()
+        if job_id is None:
+            return None
+        token = str(uuid4())
+        claimed = await self.session.execute(
+            update(Job).where(Job.id == job_id, Job.attempt_count < Job.max_attempts, eligible)
+            .values(
+                status="running", attempt_count=Job.attempt_count + 1,
+                lease_owner=worker_id, lease_token=token,
+                lease_expires_at=now + timedelta(seconds=lease_seconds),
+                heartbeat_at=now, started_at=now, updated_at=now,
+            ).returning(Job.id)
+        )
+        claimed_id = claimed.scalar_one_or_none()
+        await self.session.commit()
+        return await self.session.get(Job, claimed_id) if claimed_id else None
+
+    async def heartbeat(self, *, job_id: str, lease_token: str, lease_seconds: int = 60,
+                        progress: int | None = None) -> bool:
+        if not 5 <= lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 5 and 3600")
+        if progress is not None and not 0 <= progress <= 100:
+            raise ValueError("progress must be between 0 and 100")
+        now = utcnow()
+        values: dict[str, Any] = {
+            "heartbeat_at": now, "lease_expires_at": now + timedelta(seconds=lease_seconds),
+            "updated_at": now,
+        }
+        if progress is not None:
+            values["progress"] = progress
+        result = await self.session.execute(
+            update(Job).where(Job.id == job_id, Job.status == "running",
+                              Job.lease_token == lease_token).values(**values)
+        )
+        await self.session.commit()
+        return result.rowcount == 1
+
+    async def complete(self, *, job_id: str, lease_token: str,
+                       result_payload: dict[str, Any]) -> bool:
+        now = utcnow()
+        result = await self.session.execute(
+            update(Job).where(Job.id == job_id, Job.status == "running",
+                              Job.lease_token == lease_token).values(
+                status="completed", result=result_payload, progress=100,
+                completed_at=now, lease_owner=None, lease_token=None,
+                lease_expires_at=None, error_code=None, error_message=None,
+                updated_at=now,
+            )
+        )
+        await self.session.commit()
+        return result.rowcount == 1
+
+    async def fail(self, *, job_id: str, lease_token: str, error_code: str,
+                   error_message: str | None = None) -> bool:
+        now = utcnow()
+        result = await self.session.execute(
+            select(Job).where(Job.id == job_id, Job.status == "running",
+                              Job.lease_token == lease_token).with_for_update()
+        )
+        job = result.scalar_one_or_none()
+        if job is None:
+            return False
+        retry = job.attempt_count < job.max_attempts and job.cancel_requested_at is None
+        job.status = "queued" if retry else (
+            "cancelled" if job.cancel_requested_at is not None else "failed"
+        )
+        job.error_code = error_code[:100]
+        job.error_message = error_message
+        job.lease_owner = None
+        job.lease_token = None
+        job.lease_expires_at = None
+        job.updated_at = now
+        if not retry:
+            job.completed_at = now
+        await self.session.commit()
+        return True
+
+    async def request_cancel(self, *, job_id: str, owner_id: str) -> Job | None:
+        now = utcnow()
+        result = await self.session.execute(
+            select(Job).where(Job.id == job_id, Job.owner_id == owner_id).with_for_update()
+        )
+        job = result.scalar_one_or_none()
+        if job is None:
+            return None
+        if job.status == "queued":
+            job.status = "cancelled"
+            job.completed_at = now
+        elif job.status == "running":
+            job.cancel_requested_at = now
+        job.updated_at = now
+        await self.session.commit()
+        await self.session.refresh(job)
+        return job
