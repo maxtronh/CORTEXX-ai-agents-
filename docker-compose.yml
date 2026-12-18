@@ -23,6 +23,7 @@ services:
       MONGODB_URI: mongodb://mongo:27017
       MONGODB_DATABASE: cortexx
       REDIS_URL: redis://redis:6379/0
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
       CORTEXX_JWT_SECRET: ${CORTEXX_JWT_SECRET:-}
       CORTEXX_JWT_ISSUER: ${CORTEXX_JWT_ISSUER:-}
       CORTEXX_JWT_AUDIENCE: ${CORTEXX_JWT_AUDIENCE:-}
@@ -98,6 +99,13 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["models"]
+    ports: ["127.0.0.1:11434:11434"]
+    volumes: [ollama_data:/root/.ollama]
+    restart: unless-stopped
 volumes:
   postgres_data:
   mongo_data:
+  ollama_data:
