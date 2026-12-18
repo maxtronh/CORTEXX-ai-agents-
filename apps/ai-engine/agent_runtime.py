@@ -85,8 +85,12 @@ def _clean(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dict[st
     frame.columns = _normalized_unique_columns(list(frame.columns))
     if parameters.get("drop_duplicates", True):
         frame = frame.drop_duplicates()
-    for column in frame.select_dtypes(include=["object"]).columns:
-        frame[column] = frame[column].replace(r"^\s*$", pd.NA, regex=True)
+    for column in frame.columns:
+        cleaned_values = [
+            pd.NA if isinstance(value, str) and not value.strip() else value
+            for value in frame[column].tolist()
+        ]
+        frame[column] = pd.Series(cleaned_values, index=frame.index, dtype=object)
     cleaned = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
     return {"records": cleaned, "rows_before": len(records), "rows_after": len(cleaned)}
 
