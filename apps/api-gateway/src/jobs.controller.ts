@@ -43,6 +43,13 @@ export class JobsController {
     }
   }
 
+  @Get("projects")
+  listProjects(
+    @Headers("authorization") authorization: string | undefined,
+  ) {
+    return this.forward("/api/projects", "GET", authorization);
+  }
+
   @Post("projects")
   createProject(
     @Headers("authorization") authorization: string | undefined,
@@ -63,6 +70,13 @@ export class JobsController {
       `/api/projects/${encodeURIComponent(projectId)}/jobs`,
       "POST", authorization, body, idempotencyKey,
     );
+  }
+
+  @Get("jobs")
+  listJobs(
+    @Headers("authorization") authorization: string | undefined,
+  ) {
+    return this.forward("/api/jobs", "GET", authorization);
   }
 
   @Get("jobs/:jobId")
