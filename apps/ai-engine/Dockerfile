@@ -10,4 +10,4 @@ COPY alembic.ini ./alembic.ini
 COPY apps/ai-engine/main.py apps/ai-engine/workflows.py ./apps/ai-engine/
 WORKDIR /app/apps/ai-engine
 EXPOSE 8001
-CMD ["sh","-c","alembic -c /app/alembic.ini upgrade head && uvicorn main:app --host 0.0.0.0 --port 8001"]
+CMD ["sh","-c","cd /app && alembic -c /app/alembic.ini upgrade head && cd /app/apps/ai-engine && uvicorn main:app --host 0.0.0.0 --port 8001"]
