@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from cortexx_core.api_auth import authenticated_user
-from cortexx_core.persistence.postgres import Job, JobRepository, ProjectRepository
+from cortexx_core.persistence.postgres import Job, JobRepository, Project, ProjectRepository
 from cortexx_core.persistence.redis_adapters import QueueAdapter
 from redis.exceptions import RedisError
 
@@ -69,6 +69,17 @@ async def create_project(
 ):
     project = await ProjectRepository(session).create(owner_id=owner_id, name=body.name)
     return ProjectResponse(id=project.id, name=project.name, status=project.status)
+
+
+@router.get("/projects", response_model=list[ProjectResponse])
+async def list_projects(
+    owner_id: str = Depends(authenticated_user),
+    session=Depends(get_session),
+):
+    result = await session.execute(
+        select(Project).where(Project.owner_id == owner_id).order_by(Project.updated_at.desc()).limit(100)
+    )
+    return result.scalars().all()
 
 
 @router.post("/projects/{project_id}/jobs", response_model=JobResponse, status_code=status.HTTP_202_ACCEPTED)
