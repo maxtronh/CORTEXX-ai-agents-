@@ -60,7 +60,7 @@ export class ModelsController {
     @Body() body: unknown,
     @Res() response: ExpressResponse,
   ): Promise<void> {
-    const base = (process.env.AI_ENGINE_URL ?? "http://localhost:8001").replace(/\\/$/, "");
+    const base = (process.env.AI_ENGINE_URL ?? "http://localhost:8001").replace(/\/$/, "");
     let upstream: globalThis.Response;
     try {
       upstream = await fetch(`${base}/api/models/chat/stream`, {
