@@ -312,6 +312,7 @@ class JobRepository:
                 .execution_options(synchronize_session=False).values(result=result_payload)
             )
         await self.session.commit()
+        await self.session.refresh(job)
         return terminal_status
 
     async def complete(self, *, job_id: str, lease_token: str,
