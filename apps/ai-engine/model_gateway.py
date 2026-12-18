@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from cortexx_core.api_auth import authenticated_user
@@ -38,10 +40,11 @@ class OllamaProvider:
 
     def __init__(self) -> None:
         self.base_url = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/")
+        self.transport: httpx.AsyncBaseTransport | None = None
 
     async def list_models(self) -> list[dict]:
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=2.0)) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=2.0), transport=self.transport) as client:
                 response = await client.get(f"{self.base_url}/api/tags")
                 response.raise_for_status()
                 payload = response.json()
@@ -75,7 +78,7 @@ class OllamaProvider:
             },
         }
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=3.0)) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=3.0), transport=self.transport) as client:
                 response = await client.post(f"{self.base_url}/api/chat", json=payload)
                 response.raise_for_status()
                 result = response.json()
@@ -94,6 +97,66 @@ class OllamaProvider:
         }
 
 
+    async def stream_chat(self, request: ChatRequest):
+        models = await self.list_models()
+        if request.model not in {item["name"] for item in models}:
+            raise HTTPException(status_code=422, detail="Selected model is not installed in Ollama")
+        payload = {
+            "model": request.model,
+            "messages": [message.model_dump() for message in request.messages],
+            "stream": True,
+            "options": {
+                "temperature": request.temperature,
+                "num_predict": request.num_predict,
+            },
+        }
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(125.0, connect=3.0),
+            transport=self.transport,
+        )
+        try:
+            upstream = await client.send(
+                client.build_request("POST", f"{self.base_url}/api/chat", json=payload),
+                stream=True,
+            )
+            upstream.raise_for_status()
+        except httpx.HTTPError as exc:
+            await client.aclose()
+            raise HTTPException(status_code=502, detail="Ollama stream request failed") from exc
+
+        async def chunks():
+            completed = False
+            try:
+                async for line in upstream.aiter_lines():
+                    if not line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except json.JSONDecodeError:
+                        yield json.dumps({"error": "Ollama returned an invalid stream event"}) + "\n"
+                        return
+                    message = event.get("message") if isinstance(event, dict) else None
+                    content = message.get("content") if isinstance(message, dict) else None
+                    if isinstance(content, str) and content:
+                        yield json.dumps({"content": content, "done": False}) + "\n"
+                    if isinstance(event, dict) and event.get("done") is True:
+                        completed = True
+                        yield json.dumps({
+                            "content": "", "done": True,
+                            "model": event.get("model", request.model),
+                        }) + "\n"
+                        return
+                if not completed:
+                    yield json.dumps({"error": "Ollama stream ended before completion"}) + "\n"
+            except httpx.HTTPError:
+                yield json.dumps({"error": "Ollama stream was interrupted"}) + "\n"
+            finally:
+                await upstream.aclose()
+                await client.aclose()
+
+        return chunks()
+
+
 provider = OllamaProvider()
 
 
@@ -106,3 +169,13 @@ async def list_models(_: str = Depends(authenticated_user)) -> dict:
 @router.post("/chat")
 async def chat(request: ChatRequest, _: str = Depends(authenticated_user)) -> dict:
     return await provider.chat(request)
+
+
+@router.post("/chat/stream")
+async def stream_chat(request: ChatRequest, _: str = Depends(authenticated_user)):
+    stream = await provider.stream_chat(request)
+    return StreamingResponse(
+        stream,
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
