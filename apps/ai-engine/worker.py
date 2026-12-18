@@ -21,6 +21,41 @@ logger = logging.getLogger("cortexx.worker")
 LEASE_SECONDS = 60
 HEARTBEAT_SECONDS = 15
 RECLAIM_IDLE_MS = 30_000
+RECOVERY_POLL_SECONDS = 5
+DEAD_LETTER_POLL_SECONDS = 5
+SAFE_FAILURE_MESSAGE = "Job execution failed after exhausting its attempts. See restricted worker logs using the job ID."
+
+
+async def publish_pending_dead_letters(*, session_factory, queue: QueueAdapter, limit: int = 100) -> int:
+    """Publish terminal failures from the PostgreSQL outbox using at-least-once delivery."""
+    try:
+        async with session_factory() as session:
+            candidates = await JobRepository(session).list_dead_letter_candidates(limit=limit)
+    except Exception:
+        logger.exception("Could not read pending dead-letter outbox")
+        return 0
+
+    published = 0
+    for job in candidates:
+        try:
+            await queue.dead_letter(
+                job_id=job.id,
+                job_type=job.job_type,
+                error_code=job.error_code or "JOB_FAILED",
+                error_message=SAFE_FAILURE_MESSAGE,
+            )
+        except RedisError:
+            logger.exception("Could not publish dead-letter event for job %s", job.id)
+            break
+        try:
+            async with session_factory() as session:
+                await JobRepository(session).mark_dead_letter_published(job_id=job.id)
+            published += 1
+        except Exception:
+            # The event may be published again after restart. Consumers should deduplicate by job_id.
+            logger.exception("Dead-letter event published but outbox mark failed for job %s", job.id)
+            break
+    return published
 
 
 async def process_job(
@@ -60,9 +95,6 @@ async def process_job(
             try:
                 async with session_factory() as heartbeat_session:
                     repo = JobRepository(heartbeat_session)
-                    if await repo.is_cancel_requested(job_id=job.id, lease_token=job.lease_token):
-                        # Keep the lease alive until the current non-interruptible workflow returns.
-                        logger.info("Cancellation requested for job %s", job.id)
                     if not await repo.heartbeat(
                         job_id=job.id, lease_token=job.lease_token,
                         lease_seconds=LEASE_SECONDS, progress=10,
@@ -89,47 +121,36 @@ async def process_job(
         if heartbeat_lost.is_set():
             return False
         async with session_factory() as session:
-            repo = JobRepository(session)
-            if await repo.is_cancel_requested(job_id=job.id, lease_token=job.lease_token):
-                cancelled = await repo.fail(
-                    job_id=job.id, lease_token=job.lease_token,
-                    error_code="CANCELLED", error_message="Cancellation acknowledged by worker",
-                )
-                if not cancelled:
-                    logger.warning("Cancellation acknowledgement rejected for job %s", job.id)
-                    return False
-                logger.info("Cancelled job %s", job.id)
-                return True
-            completed = await repo.complete(
+            terminal_status = await JobRepository(session).finish(
                 job_id=job.id, lease_token=job.lease_token, result_payload=result,
             )
-            if not completed:
-                logger.warning("Completion rejected because lease is no longer valid: %s", job.id)
-                return False
+        if terminal_status == "cancelled":
+            logger.info("Cancelled job %s at atomic terminal transition", job.id)
+            return True
+        if terminal_status != "completed":
+            logger.warning("Terminal transition rejected because lease is no longer valid: %s", job.id)
+            return False
         logger.info("Completed job %s", job.id)
         return True
     except Exception as exc:
-        logger.exception("Job %s failed", job.id)
+        logger.exception("Job %s failed with %s", job.id, type(exc).__name__)
         stop_heartbeat.set()
         await asyncio.gather(heartbeat_task, return_exceptions=True)
         retry_delay = min(300, 2 ** max(0, job.attempt_count - 1))
-        async with session_factory() as session:
-            repo = JobRepository(session)
-            failed = await repo.fail(
-                job_id=job.id, lease_token=job.lease_token,
-                error_code=type(exc).__name__.upper()[:100],
-                error_message=str(exc), retry_delay_seconds=retry_delay,
-            )
-            latest = await repo.get_owned(job_id=job.id, owner_id=job.owner_id)
-        if failed and latest and latest.status == "failed":
-            try:
-                await queue.dead_letter(
-                    job_id=job.id, job_type=job.job_type,
-                    error_code=latest.error_code or "JOB_FAILED",
-                    error_message=latest.error_message or "Job exhausted its attempts",
+        try:
+            async with session_factory() as session:
+                repo = JobRepository(session)
+                failed = await repo.fail(
+                    job_id=job.id, lease_token=job.lease_token,
+                    error_code=type(exc).__name__.upper()[:100],
+                    error_message=SAFE_FAILURE_MESSAGE,
+                    retry_delay_seconds=retry_delay,
                 )
-            except RedisError:
-                logger.exception("Could not publish dead-letter event for job %s", job.id)
+        except Exception:
+            logger.exception("Could not persist failure state for job %s; lease recovery will retry", job.id)
+            return False
+        if failed:
+            await publish_pending_dead_letters(session_factory=session_factory, queue=queue)
         return failed
     finally:
         stop_heartbeat.set()
@@ -151,6 +172,8 @@ async def run_worker(stop_event: asyncio.Event) -> None:
     try:
         logger.info("Worker %s starting; consumer group=%s", worker_id, queue.group)
         last_reclaim = 0.0
+        last_recovery_poll = 0.0
+        last_dead_letter_poll = 0.0
         group_ready = False
         while not stop_event.is_set():
             now = time.monotonic()
@@ -173,30 +196,40 @@ async def run_worker(stop_event: asyncio.Event) -> None:
                             worker_id=worker_id, job_id=fields.get("job_id"),
                             message_id=message_id,
                         )
-                    last_reclaim = now
-                messages = await queue.read_new(consumer=worker_id, count=10, block_ms=5_000)
-                redis_available = True
+                    last_reclaim = time.monotonic()
+                if not stop_event.is_set():
+                    messages = await queue.read_new(consumer=worker_id, count=10, block_ms=1_000)
+                    redis_available = True
             except RedisError:
                 group_ready = False
-                logger.exception("Redis unavailable; falling back to PostgreSQL polling")
+                logger.exception("Redis unavailable; PostgreSQL recovery remains active")
 
-            if messages:
-                for message_id, fields in messages:
-                    if stop_event.is_set():
-                        break
-                    await process_job(
-                        session_factory=session_factory, queue=queue,
-                        worker_id=worker_id, job_id=fields.get("job_id"),
-                        message_id=message_id,
-                    )
-            else:
-                # PostgreSQL polling is the recovery path if Redis is down or an event was lost.
+            if stop_event.is_set():
+                break
+            for message_id, fields in messages:
+                if stop_event.is_set():
+                    break
+                await process_job(
+                    session_factory=session_factory, queue=queue,
+                    worker_id=worker_id, job_id=fields.get("job_id"),
+                    message_id=message_id,
+                )
+
+            now = time.monotonic()
+            # Recovery is independent of Redis traffic so a busy stream cannot starve due jobs.
+            if not stop_event.is_set() and now - last_recovery_poll >= RECOVERY_POLL_SECONDS:
                 await process_job(
                     session_factory=session_factory, queue=queue,
                     worker_id=worker_id, job_id=None, message_id=None,
                 )
-                if not redis_available:
-                    await asyncio.sleep(5)
+                last_recovery_poll = time.monotonic()
+
+            if not stop_event.is_set() and now - last_dead_letter_poll >= DEAD_LETTER_POLL_SECONDS:
+                await publish_pending_dead_letters(session_factory=session_factory, queue=queue)
+                last_dead_letter_poll = time.monotonic()
+
+            if not redis_available and not stop_event.is_set():
+                await asyncio.sleep(2)
     finally:
         logger.info("Worker %s shutting down", worker_id)
         await redis_client.aclose()
