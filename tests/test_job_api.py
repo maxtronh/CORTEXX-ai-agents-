@@ -49,8 +49,10 @@ async def test_durable_job_api_requires_jwt_and_enforces_owner_scope(tmp_path, m
 
     app.dependency_overrides[get_session] = override_session
     previous_redis = getattr(app.state, "redis", None)
+    previous_factory = getattr(app.state, "session_factory", None)
     fake_redis = FakeRedis()
     app.state.redis = fake_redis
+    app.state.session_factory = factory
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -96,10 +98,25 @@ async def test_durable_job_api_requires_jwt_and_enforces_owner_scope(tmp_path, m
             cancelled = await client.delete(f"/api/jobs/{job_id}", headers=owner_headers)
             assert cancelled.status_code == 200
             assert cancelled.json()["status"] == "cancelled"
+
+            forbidden_events = await client.get(f"/api/jobs/{job_id}/events", headers=other_headers)
+            assert forbidden_events.status_code == 404
+
+            streamed = await client.get(f"/api/jobs/{job_id}/events", headers=owner_headers)
+            assert streamed.status_code == 200
+            assert streamed.headers["content-type"].startswith("text/event-stream")
+            assert "event: job.created" in streamed.text
+            assert "event: job.cancelled" in streamed.text
+            assert "event: job.terminal" in streamed.text
     finally:
         app.dependency_overrides.pop(get_session, None)
         if previous_redis is None:
             del app.state.redis
         else:
             app.state.redis = previous_redis
+        if previous_factory is None:
+            if hasattr(app.state, "session_factory"):
+                del app.state.session_factory
+        else:
+            app.state.session_factory = previous_factory
         await engine.dispose()
