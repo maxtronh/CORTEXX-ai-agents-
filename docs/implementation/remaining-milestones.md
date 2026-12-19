@@ -56,7 +56,7 @@ Remaining:
 
 ### M12 — Authentication hardening
 
-**Status: Partial — security audit and current-admin-role checks implemented in Phase 3.** Existing registration, login, refresh rotation/reuse detection, logout, password change, first-admin bootstrap and Redis rate-limit controls are preserved. This branch adds privacy-safe identity audit events and database revalidation of administrator role and active status on the admin user-list endpoint.
+**Status: Partial — security audit and current-admin-role checks implemented and CI-verified in Phase 3.** Existing registration, login, refresh rotation/reuse detection, logout, password change, first-admin bootstrap and Redis rate-limit controls are preserved. This branch adds privacy-safe identity audit events and database revalidation of administrator role and active status on the admin user-list endpoint. GitHub Actions run #563 passed Python tests, PostgreSQL/SQLite migrations, frontend build, gateway build and Docker Compose image validation.
 
 See [Phase 3 Identity Security Hardening](../engineering/PHASE_3_IDENTITY_HARDENING.md).
 
