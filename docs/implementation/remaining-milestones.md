@@ -70,14 +70,16 @@ Remaining:
 
 ### M13 — Artifact and file pipeline
 
-**Status: Partial.** Upload, metadata, SHA-256, owner-scoped list/get/download/extract/delete exist for CSV, JSON, TXT, Markdown, SQL, PDF, DOCX, XLSX and PPTX extraction.
+**Status: Partial — pluggable local/S3-compatible storage implemented in Phase 4; CI verification pending.** Artifact metadata remains owner-scoped in PostgreSQL. Upload, download, extraction and delete now use a storage adapter with local-volume and private S3-compatible implementations, SHA-256 metadata, server-side encryption requests and temporary-file cleanup.
+
+See [Phase 4 Durable Artifact Storage](../engineering/PHASE_4_ARTIFACT_STORAGE.md).
 
 Remaining:
-- persistent object-storage abstraction and volume health checks;
 - immutable artifact revisions, checksums, provenance and retention;
 - robust file signature/type validation and malware-safe handling;
 - generated PDF, DOCX and PPTX artifacts;
 - OCR pipeline integration and extraction confidence/review states;
+- live S3-compatible staging test and backup/restore verification;
 - format-specific fixtures, size-limit and failure-recovery tests.
 
 ### M14 — Specialist agents and orchestration
