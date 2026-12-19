@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import re
@@ -8,19 +10,40 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from cortexx_core.api_auth import authenticated_user
 from model_catalog import get_model_catalog
 
 router = APIRouter(prefix="/api/models", tags=["models"])
 _MODEL_NAME = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
-_MODEL_ROLES = {"general", "coding", "document_ocr"}
+_MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
 
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant"]
     content: str = Field(min_length=1, max_length=8000)
+    images: list[str] = Field(default_factory=list, max_length=4)
+
+    @field_validator("images")
+    @classmethod
+    def validate_base64_images(cls, images: list[str]) -> list[str]:
+        for image in images:
+            if len(image) > ((_MAX_IMAGE_BYTES + 2) // 3) * 4:
+                raise ValueError("image exceeds the 8 MiB limit")
+            try:
+                decoded = base64.b64decode(image, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise ValueError("images must be base64-encoded bytes") from exc
+            if not decoded or len(decoded) > _MAX_IMAGE_BYTES:
+                raise ValueError("image must be non-empty and no larger than 8 MiB")
+        return images
+
+    @model_validator(mode="after")
+    def images_require_user_message(self):
+        if self.images and self.role != "user":
+            raise ValueError("images are only accepted on user messages")
+        return self
 
 
 class ChatRequest(BaseModel):
@@ -36,6 +59,15 @@ class ChatRequest(BaseModel):
         if value is not None and any(segment == ".." for segment in value.split("/")):
             raise ValueError("model identifier contains an invalid path segment")
         return value
+
+    @model_validator(mode="after")
+    def validate_ocr_role(self):
+        has_images = any(message.images for message in self.messages)
+        if self.role == "document_ocr" and not has_images:
+            raise ValueError("document_ocr role requires at least one user image")
+        if has_images and self.role != "document_ocr":
+            raise ValueError("image inputs require the document_ocr role")
+        return self
 
 
 class OllamaProvider:
@@ -54,6 +86,13 @@ class OllamaProvider:
             if model.get("role") == request.role and isinstance(model.get("ollama_tag"), str):
                 return model["ollama_tag"]
         raise HTTPException(status_code=422, detail="No local model is configured for this role")
+
+    @staticmethod
+    def _messages_payload(request: ChatRequest) -> list[dict]:
+        return [
+            message.model_dump(exclude_defaults=True, exclude_none=True)
+            for message in request.messages
+        ]
 
     async def list_models(self) -> list[dict]:
         try:
@@ -84,7 +123,7 @@ class OllamaProvider:
             raise HTTPException(status_code=422, detail="Selected model is not installed in Ollama")
         payload = {
             "model": model,
-            "messages": [message.model_dump() for message in request.messages],
+            "messages": self._messages_payload(request),
             "stream": False,
             "options": {
                 "temperature": request.temperature,
@@ -118,7 +157,7 @@ class OllamaProvider:
             raise HTTPException(status_code=422, detail="Selected model is not installed in Ollama")
         payload = {
             "model": model,
-            "messages": [message.model_dump() for message in request.messages],
+            "messages": self._messages_payload(request),
             "stream": True,
             "options": {
                 "temperature": request.temperature,
