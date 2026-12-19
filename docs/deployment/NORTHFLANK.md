@@ -13,7 +13,7 @@ The application has separate frontend, control-plane, AI/data-plane, worker, mod
 | Web frontend | Git repository; build context `apps/web`; Dockerfile `Dockerfile` | HTTP port 80 |
 | NestJS control plane | Git repository; build context `apps/api-gateway`; Dockerfile `Dockerfile` | HTTP port 3000; health path `/health` |
 | FastAPI AI/data plane | Repository root build context `.`; Dockerfile `apps/ai-engine/Dockerfile` | HTTP port 8001; health path `/health` |
-| Durable worker | Same root build context and AI-engine Dockerfile; override command to `python worker.py` | Private worker; no public port |
+| Durable worker | Northflank scheduled job; same root build context and AI-engine Dockerfile; command `python worker.py --once` | One durable job per run; no public port |
 | Ollama model runtime | Container image `ollama/ollama:latest` | Private port 11434; attach persistent storage at `/root/.ollama` |
 | PostgreSQL | Northflank PostgreSQL addon | Private database connection |
 | Redis | Northflank Redis addon | Private Redis connection |
@@ -71,12 +71,22 @@ The Dockerfile applies Alembic migrations before starting Uvicorn. Deploy the AI
 
 ### Durable worker
 
-- Build context: repository root `.`
-- Dockerfile: `apps/ai-engine/Dockerfile`
-- Command override: `python worker.py`
+The worker supports both continuous mode (`python worker.py`) and a bounded single-job mode (`python worker.py --once`). Use a Northflank scheduled job for the Sandbox deployment to avoid consuming a third continuously-running service:
+
+- Job name: `timelore-worker-cron`
+- Build context: repository root `/`
+- Dockerfile: `/apps/ai-engine/Dockerfile`
+- Command override: `python worker.py --once`
+- Schedule: `* * * * *` (every minute)
+- Concurrency policy: `forbid` (do not start another run while one is active)
+- Time limit: start with 900 seconds; increase if the longest supported workflow requires more time.
+- Retry limit: 1; durable job leases and retry state remain in PostgreSQL.
 - No public port.
 - Set the same `DATABASE_URL` and `REDIS_URL` values as the AI engine.
-- Set a unique `WORKER_ID` if running more than one replica.
+- Set a unique `WORKER_ID` for the scheduled runner if needed.
+
+Each scheduled invocation processes at most one job and exits. This gives up immediate continuous queue consumption in exchange for a bounded job resource; new work may wait up to one schedule interval. For production throughput, use a continuous worker service instead. Northflank documents cron schedules, concurrency policies, and job time limits in [Run an image once or on a schedule](https://northflank.com/docs/v1/application/run/run-an-image-once-or-on-a-schedule).
+
 
 ### Redis without consuming the Northflank database-addon slot
 
@@ -103,9 +113,11 @@ Do not paste a live Redis URL into GitHub, chat, or a public issue. If Redis is 
 
 ## Plan limits and cost gate
 
-Northflank's Developer Sandbox currently includes two services, two jobs, one database addon, and up to $20/month of Northflank Cloud resource usage. A valid payment method is required. The full topology above exceeds those service/addon limits; it requires a paid usage-based plan or an intentionally consolidated architecture. GPU inference is additional usage, not included as free compute.
+Northflank's Developer Sandbox currently includes two services, two jobs, one database addon, and up to $20/month of Northflank Cloud resource usage. A valid payment method is required. The two backend services can be the gateway and AI engine; the bounded worker can run as one scheduled job. Use external Neon Postgres and Upstash Redis to avoid consuming the single Northflank database-addon slot. Neon Free currently includes 100 CU-hours/project/month, 1 GB Postgres storage/project, and 5 GB public network transfer/project; its compute scales to zero after five minutes idle. See [Neon plan limits](https://neon.com/docs/introduction/plans).
 
-For a zero-budget preview, use the Vercel frontend and limit Northflank to a small backend proof of concept. Do not describe that as the complete production deployment: durable worker execution, separate Ollama hosting, Redis, and persistent artifact storage must each be verified.
+This arrangement still does not host Ollama within the two-service limit. The separate Ollama model runtime and durable artifact storage need additional compute/storage capacity or an explicitly designed consolidated deployment. GPU inference is additional usage, not included as free compute.
+
+For a zero-budget preview, use the Vercel frontend, Northflank gateway and AI engine, the scheduled worker job, and external Neon/Upstash free tiers. Keep model inference disabled in the cloud until an Ollama endpoint is provisioned; do not describe the result as a complete model-hosted production deployment.
 
 ## Deployment verification gates
 
