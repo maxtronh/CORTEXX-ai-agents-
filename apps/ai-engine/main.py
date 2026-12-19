@@ -21,6 +21,7 @@ from model_catalog_api import router as model_catalog_router
 from cortexx_core.persistence.postgres import make_engine, make_session_factory
 from cortexx_core.persistence.redis_adapters import create_redis_client
 from cortexx_core.security_middleware import AuthenticationRateLimitMiddleware
+from cortexx_core.agent_registry import AGENTS
 
 APP_VERSION = "0.2.1"
 LEGACY_API_URL = os.getenv("LEGACY_API_URL", "http://localhost:8000").rstrip("/")
@@ -159,13 +160,11 @@ def execute_independent_agent(payload: AgentTask) -> dict[str, Any]:
 
 @app.get("/api/agents")
 async def list_agents() -> dict[str, Any]:
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        try:
-            response = await client.get(f"{LEGACY_API_URL}/api/agents")
-            response.raise_for_status()
-            return response.json()
-        except httpx.HTTPError as exc:
-            raise HTTPException(status_code=503, detail="Legacy registry unavailable") from exc
+    return {
+        "total": len(AGENTS),
+        "implemented": sum(agent["status"] == "implemented" for agent in AGENTS),
+        "agents": AGENTS,
+    }
 
 
 @app.api_route("/legacy/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
