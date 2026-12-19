@@ -15,7 +15,7 @@ A modular data-operations and multi-agent workspace. The system is built around 
 
 ## Model-provider policy
 
-TIMELORE does not depend on Gemini API or paid hosted inference APIs. Ollama is the local inference boundary. Model weights are pulled into a local Ollama data volume and are never committed to Git. The initial catalogue includes Qwen3 4B, Qwen2.5-Coder 3B and Nomic Embed Text. GLM-OCR remains optional until its upstream license is verified.
+TIMELORE does not depend on Gemini API or paid hosted inference APIs. Ollama is the local inference boundary. Model weights are pulled into a local Ollama data volume and are never committed to Git. The initial catalogue includes Qwen3 4B, Granite 4.0 Micro, Nomic Embed Text v1.5 and optional GLM-OCR. Qwen2.5-Coder 3B is excluded from the default commercial-oriented model pool because its official repository carries a non-commercial research license unless a separate commercial license is obtained.
 
 See [Local Model Strategy](docs/models/LOCAL_MODEL_STRATEGY.md).
 
@@ -42,6 +42,11 @@ To start Ollama and download the initial local models:
 ./scripts/pull-local-models.ps1
 ```
 
+Add OCR when needed:
+```powershell
+./scripts/pull-local-models.ps1 -IncludeOcr
+```
+
 The AI engine exposes authenticated model endpoints:
 - `GET /api/models` — models installed in Ollama.
 - `GET /api/models/catalog` — curated local model catalogue, license status and pull commands.
@@ -49,13 +54,13 @@ The AI engine exposes authenticated model endpoints:
 
 Run the repeatable smoke evaluation after pulling models:
 ```powershell
-python apps/ai-engine/model_evaluation.py --models qwen3:4b,qwen2.5-coder:3b
+python apps/ai-engine/model_evaluation.py --models qwen3:4b,granite4:micro
 ```
-The report includes per-task keyword checks, latency and response size. This is a smoke benchmark, not a validated accuracy or safety benchmark.
+The report includes per-task smoke checks, latency and response size. This is not a validated accuracy or safety benchmark.
 
 ## Deployment status
 
-The complete Compose topology is not equivalent to a single free Render web service. Render free services have ephemeral filesystems and cannot provide the full durable worker/model-host topology. Local Ollama inference remains on a machine that owns the model weights; Render is intended for the web/control-plane preview. Use the deployment blueprint only after reviewing its service and plan requirements. Do not add model weights or secrets to Git.
+The static Render preview is public. The authenticated MVP API preview is deployed separately and uses HTTP Basic authentication. Render free services have ephemeral filesystems and do not host local Ollama weights or durable background workers. This is a development preview, not a production deployment with durable user data.
 
 ## Compatibility and architecture
 
