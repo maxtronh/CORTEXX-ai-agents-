@@ -12,6 +12,7 @@ from redis.exceptions import RedisError
 from cortexx_core.persistence.postgres import JobRepository, make_engine, make_session_factory
 from cortexx_core.persistence.redis_adapters import QueueAdapter, create_redis_client
 from workflows import run_data_quality_workflow
+from multi_agent_workflows import run_multi_agent_workflow
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -109,12 +110,22 @@ async def process_job(
 
     heartbeat_task = asyncio.create_task(heartbeat_loop())
     try:
-        if job.job_type != "data_quality":
-            raise ValueError(f"Unsupported job type: {job.job_type}")
         payload = job.payload or {}
         records = payload.get("records")
-        source_name = payload.get("source_name", "inline.json")
-        result = await asyncio.to_thread(run_data_quality_workflow, records, source_name)
+        if job.job_type == "data_quality":
+            source_name = payload.get("source_name", "inline.json")
+            result = await asyncio.to_thread(run_data_quality_workflow, records, source_name)
+        elif job.job_type == "multi_agent":
+            result = await asyncio.to_thread(
+                run_multi_agent_workflow,
+                records,
+                table_name=payload.get("table_name", "generated_data"),
+                dialect=payload.get("dialect", "sqlite"),
+                chart_type=payload.get("chart_type", "auto"),
+                title=payload.get("title", "Dataset Analysis"),
+            )
+        else:
+            raise ValueError(f"Unsupported job type: {job.job_type}")
 
         stop_heartbeat.set()
         await asyncio.gather(heartbeat_task, return_exceptions=True)
