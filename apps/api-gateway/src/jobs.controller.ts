@@ -108,6 +108,7 @@ export class JobsController {
   ) {
     return this.forward(`/api/jobs/${encodeURIComponent(jobId)}`, "DELETE", authorization);
   }
+
   @Get("jobs/:jobId/events")
   async streamJobEvents(
     @Param("jobId") jobId: string,
@@ -115,11 +116,11 @@ export class JobsController {
     @Headers("last-event-id") lastEventId: string | undefined,
     @Res() response: StreamResponse,
   ): Promise<void> {
-    const base = (process.env.AI_ENGINE_URL ?? "http://localhost:8001").replace(/\\/$/, "");
+    const base = (process.env.AI_ENGINE_URL ?? "http://localhost:8001").replace(/\/$/, "");
     const controller = new AbortController();
     const headers: Record<string, string> = {};
     if (authorization) headers.authorization = authorization;
-    if (lastEventId && /^\\d+$/.test(lastEventId)) headers["last-event-id"] = lastEventId;
+    if (lastEventId && /^\d+$/.test(lastEventId)) headers["last-event-id"] = lastEventId;
     let upstream: globalThis.Response;
     try {
       upstream = await fetch(`${base}/api/jobs/${encodeURIComponent(jobId)}/events`, {
