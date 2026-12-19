@@ -174,8 +174,6 @@ async def stream_job_events(
         cursor = last_event_id
         terminal_states = {"completed", "failed", "cancelled"}
         while True:
-            if await request.is_disconnected():
-                return
             async with session_factory() as session:
                 repository = JobRepository(session)
                 current = await repository.get_owned(job_id=job_id, owner_id=owner_id)
