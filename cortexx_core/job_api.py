@@ -198,6 +198,10 @@ async def stream_job_events(
                     f"data: {json.dumps(payload, separators=(',', ':'), ensure_ascii=False)}\n\n"
                 )
             if terminal and len(batch) < 100:
+                yield (
+                    "event: job.terminal\n"
+                    f"data: {json.dumps({'status': current.status}, separators=(',', ':'))}\n\n"
+                )
                 return
             yield ": keep-alive\n\n"
             await asyncio.sleep(1)
