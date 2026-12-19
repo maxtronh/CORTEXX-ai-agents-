@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from model_gateway import ChatMessage, ChatRequest, OllamaProvider
+from model_gateway import ChatMessage, ChatRequest, EmbeddingRequest, OllamaProvider
 
 
 def test_chat_request_accepts_bounded_conversation():
@@ -119,3 +119,46 @@ async def test_stream_chat_emits_incremental_content_and_completion():
     assert events[-1]["done"] is True
     assert events[-1]["model"] == "qwen3:4b"
     assert events[-1]["role"] == "general"
+
+
+def test_embedding_request_is_bounded():
+    request = EmbeddingRequest(input=["first document", "second document"])
+    assert len(request.input) == 2
+
+
+@pytest.mark.parametrize("values", [[], ["  "], ["x" * 8001], ["ok"] * 33])
+def test_embedding_request_rejects_invalid_inputs(values):
+    with pytest.raises(ValidationError):
+        EmbeddingRequest(input=values)
+
+
+@pytest.mark.asyncio
+async def test_embed_uses_catalogue_model_and_validates_dimensions():
+    provider = OllamaProvider()
+    provider.list_models = AsyncMock(return_value=[{"name": "nomic-embed-text:latest"}])
+
+    def handler(request):
+        assert request.url.path == "/api/embed"
+        payload = json.loads(request.content)
+        assert payload["model"] == "nomic-embed-text:latest"
+        assert payload["input"] == ["hello", "world"]
+        return httpx.Response(200, json={
+            "model": "nomic-embed-text:latest",
+            "embeddings": [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]],
+        })
+
+    provider.transport = httpx.MockTransport(handler)
+    result = await provider.embed(EmbeddingRequest(input=["hello", "world"]))
+    assert result["dimensions"] == 3
+    assert len(result["embeddings"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_embed_rejects_inconsistent_dimensions():
+    provider = OllamaProvider()
+    provider.list_models = AsyncMock(return_value=[{"name": "nomic-embed-text:latest"}])
+    provider.transport = httpx.MockTransport(lambda request: httpx.Response(200, json={
+        "embeddings": [[0.1, 0.2], [0.3]],
+    }))
+    with pytest.raises(Exception):
+        await provider.embed(EmbeddingRequest(input=["one", "two"]))
