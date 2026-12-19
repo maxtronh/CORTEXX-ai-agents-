@@ -11,9 +11,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from cortexx_core.api_auth import authenticated_user
+from model_catalog import get_model_catalog
 
 router = APIRouter(prefix="/api/models", tags=["models"])
 _MODEL_NAME = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
+_MODEL_ROLES = {"general", "coding", "document_ocr"}
 
 
 class ChatMessage(BaseModel):
@@ -22,15 +24,16 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    model: str = Field(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9._:/-]{1,120}$")
+    model: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9._:/-]{1,120}$")
+    role: Literal["general", "coding", "document_ocr"] = "general"
     messages: list[ChatMessage] = Field(min_length=1, max_length=32)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     num_predict: int = Field(default=1024, ge=1, le=2048)
 
     @field_validator("model")
     @classmethod
-    def reject_parent_path_segments(cls, value: str) -> str:
-        if any(segment == ".." for segment in value.split("/")):
+    def reject_parent_path_segments(cls, value: str | None) -> str | None:
+        if value is not None and any(segment == ".." for segment in value.split("/")):
             raise ValueError("model identifier contains an invalid path segment")
         return value
 
@@ -41,6 +44,16 @@ class OllamaProvider:
     def __init__(self) -> None:
         self.base_url = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434").rstrip("/")
         self.transport: httpx.AsyncBaseTransport | None = None
+
+    @staticmethod
+    def resolve_model(request: ChatRequest) -> str:
+        """Use explicit model override or the catalogue's default for the requested task role."""
+        if request.model:
+            return request.model
+        for model in get_model_catalog():
+            if model.get("role") == request.role and isinstance(model.get("ollama_tag"), str):
+                return model["ollama_tag"]
+        raise HTTPException(status_code=422, detail="No local model is configured for this role")
 
     async def list_models(self) -> list[dict]:
         try:
@@ -65,11 +78,12 @@ class OllamaProvider:
         return result
 
     async def chat(self, request: ChatRequest) -> dict:
+        model = self.resolve_model(request)
         models = await self.list_models()
-        if request.model not in {item["name"] for item in models}:
+        if model not in {item["name"] for item in models}:
             raise HTTPException(status_code=422, detail="Selected model is not installed in Ollama")
         payload = {
-            "model": request.model,
+            "model": model,
             "messages": [message.model_dump() for message in request.messages],
             "stream": False,
             "options": {
@@ -88,7 +102,8 @@ class OllamaProvider:
         if not isinstance(message, dict) or not isinstance(message.get("content"), str):
             raise HTTPException(status_code=502, detail="Ollama returned an invalid chat response")
         return {
-            "model": result.get("model", request.model),
+            "model": result.get("model", model),
+            "role": request.role,
             "message": {"role": "assistant", "content": message["content"]},
             "done": result.get("done") is True,
             "total_duration": result.get("total_duration"),
@@ -96,13 +111,13 @@ class OllamaProvider:
             "eval_count": result.get("eval_count"),
         }
 
-
     async def stream_chat(self, request: ChatRequest):
+        model = self.resolve_model(request)
         models = await self.list_models()
-        if request.model not in {item["name"] for item in models}:
+        if model not in {item["name"] for item in models}:
             raise HTTPException(status_code=422, detail="Selected model is not installed in Ollama")
         payload = {
-            "model": request.model,
+            "model": model,
             "messages": [message.model_dump() for message in request.messages],
             "stream": True,
             "options": {
@@ -143,7 +158,8 @@ class OllamaProvider:
                         completed = True
                         yield json.dumps({
                             "content": "", "done": True,
-                            "model": event.get("model", request.model),
+                            "model": event.get("model", model),
+                            "role": request.role,
                         }) + "\n"
                         return
                 if not completed:
