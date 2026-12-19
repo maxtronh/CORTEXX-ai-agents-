@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="TIMELORE AI SYSTEM — local-first multi-agent data operations platform preview">
+<title>TIMELORE AI SYSTEM — Preview</title>
+<style>
+:root{color-scheme:dark;--bg:#080d18;--panel:#111b2d;--line:#283b58;--text:#eef4ff;--muted:#9aabc4;--blue:#79b4ff;--green:#70ddb1}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0%,#17365b 0,transparent 38%),var(--bg);color:var(--text);font:16px Inter,system-ui,sans-serif}
+header{padding:24px clamp(20px,6vw,80px);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:18px;align-items:center}.brand{font-weight:850;letter-spacing:.12em}.brand span{color:var(--blue)}.tag{color:var(--muted);font-size:12px;letter-spacing:.12em}
+main{max-width:1120px;margin:auto;padding:70px 22px}.eyebrow{color:var(--green);font-size:12px;letter-spacing:.16em;font-weight:700}h1{font-size:clamp(40px,7vw,76px);line-height:.98;letter-spacing:-.045em;margin:18px 0}p{color:var(--muted);line-height:1.65;max-width:720px}.actions{display:flex;gap:12px;flex-wrap:wrap;margin:28px 0 46px}a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}.button{border:1px solid var(--line);padding:12px 17px;border-radius:10px;font-weight:700}.primary{background:var(--blue);color:#071323;border-color:var(--blue)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card{background:linear-gradient(145deg,#15243b,#0e1727);border:1px solid var(--line);border-radius:15px;padding:20px}.card h2{font-size:17px;margin:0 0 9px}.card p{font-size:14px;margin:0}.tagline{color:var(--green);font-size:11px;letter-spacing:.1em}.models{margin-top:48px}.models h2{font-size:22px}.model{display:flex;justify-content:space-between;gap:20px;padding:14px 0;border-bottom:1px solid var(--line)}.model b{font-size:14px}.model small{color:var(--muted)}footer{border-top:1px solid var(--line);padding:22px clamp(20px,6vw,80px);color:var(--muted);font-size:12px}
+@media(max-width:760px){header{align-items:flex-start;flex-direction:column}.grid{grid-template-columns:1fr}.model{flex-direction:column;gap:4px}main{padding-top:48px}}
+</style></head>
+<body>
+<header><div><div class="brand">TIMELORE<span> / </span>AI SYSTEM</div><div class="tag">LOCAL-FIRST MULTI-AGENT WORKSPACE</div></div><div class="tag">PUBLIC PREVIEW · BUILD TRACK</div></header>
+<main>
+<div class="eyebrow">SYSTEM PREVIEW · PHASE 11</div>
+<h1>Build with agents.<br>Run on your models.</h1>
+<p>TIMELORE is a local-first AI and data operations workspace. Its control plane coordinates projects, files and agent workflows; its inference layer is designed around open-weight models running locally through Ollama. No Gemini API or paid hosted inference is required.</p>
+<div class="actions"><a class="button primary" href="https://github.com/maxtronh/CORTEXX-ai-agents-">View source repository ↗</a><a class="button" href="https://github.com/maxtronh/CORTEXX-ai-agents-/pull/36">Phase 11 implementation ↗</a></div>
+<section class="grid">
+<article class="card"><div class="tagline">01 / DATA PLANE</div><h2>Document & data operations</h2><p>Structured extraction, data profiling, cleaning, analytics, schema design and export workflows.</p></article>
+<article class="card"><div class="tagline">02 / AGENT RUNTIME</div><h2>Specialist agents</h2><p>Independent deterministic handlers and bounded multi-agent orchestration with durable job infrastructure.</p></article>
+<article class="card"><div class="tagline">03 / LOCAL INFERENCE</div><h2>Open-weight models</h2><p>Ollama-backed model discovery, local chat, curated model catalogue and repeatable evaluation.</p></article>
+</section>
+<section class="models"><div class="eyebrow">INITIAL LOCAL MODEL CATALOGUE</div><h2>Models selected for local execution</h2>
+<div class="model"><div><b>Qwen3 4B</b><br><small>General instructions · multilingual chat · planning</small></div><small>Apache-2.0 · ~2.5 GB</small></div>
+<div class="model"><div><b>Granite 4.0 Micro</b><br><small>Code tasks · fill-in-middle · tool calling</small></div><small>Apache-2.0 · ~2.1 GB</small></div>
+<div class="model"><div><b>Nomic Embed Text</b><br><small>Embeddings · semantic document retrieval</small></div><small>Apache-2.0 · ~0.3 GB</small></div>
+<p>Model weights run on a local Ollama host. This static Render preview does not host model weights, accept uploads or expose inference endpoints. GLM-OCR is MIT-licensed and optional; its full layout pipeline also uses PP-DocLayoutV3 under Apache-2.0.</p>
+</section>
+</main>
+<footer>TIMELORE AI SYSTEM · Static preview · No user data is collected by this page · Source code is public on GitHub</footer>
+</body></html>

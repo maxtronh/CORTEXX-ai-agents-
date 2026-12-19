@@ -1,22 +1,57 @@
 from __future__ import annotations
-import hashlib, os, sqlite3, tempfile, time, uuid
+import base64, hashlib, hmac, os, sqlite3, tempfile, time, uuid
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from cortexx_core.data import clean_dataframe, descriptive_analytics, profile_dataframe, read_table, safe_filename
 from cortexx_core.reports import build_quality_bundle
 from cortexx_core.sqlite_store import create_sqlite_database
 from cortexx_core.workspaces import load_active_dataframe, load_source_dataframe, workspace_directory
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 WORKDIR = Path(tempfile.gettempdir()) / "cortexx-workforce"
 WORKDIR.mkdir(parents=True, exist_ok=True)
-app = FastAPI(title="CORTEXX AI Workforce", version=APP_VERSION, description="Deterministic data operations workspace")
+class PreviewAuthMiddleware(BaseHTTPMiddleware):
+    """Require HTTP Basic auth for the public demo; keep the health probe public."""
+
+    async def dispatch(self, request: Request, call_next):
+        if request.url.path == "/health":
+            return await call_next(request)
+
+        expected_user = os.getenv("PREVIEW_USERNAME", "")
+        expected_password = os.getenv("PREVIEW_PASSWORD", "")
+        if not expected_user or not expected_password:
+            return JSONResponse(status_code=503, content={"detail": "Preview access is not configured"})
+
+        authorization = request.headers.get("authorization", "")
+        try:
+            scheme, encoded = authorization.split(" ", 1)
+            if scheme.lower() != "basic":
+                raise ValueError("Unsupported authentication scheme")
+            decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+            supplied_user, supplied_password = decoded.split(":", 1)
+        except (ValueError, UnicodeDecodeError):
+            supplied_user, supplied_password = "", ""
+
+        valid_user = hmac.compare_digest(supplied_user, expected_user)
+        valid_password = hmac.compare_digest(supplied_password, expected_password)
+        if not (valid_user and valid_password):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Authentication required"},
+                headers={"WWW-Authenticate": 'Basic realm="TIMELORE Preview"'},
+            )
+        return await call_next(request)
+
+
+app = FastAPI(title="TIMELORE AI SYSTEM", version=APP_VERSION, description="Local-first data operations and AI workspace preview")
+app.add_middleware(PreviewAuthMiddleware)
 SESSIONS: dict[str, dict[str, Any]] = {}
 
 AGENTS = [
@@ -133,7 +168,7 @@ def download(sid: str,kind: str):
 @app.get("/",response_class=HTMLResponse)
 def home(): return HTMLResponse(PAGE)
 
-PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CORTEXX AI Workforce</title>
+PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TIMELORE AI SYSTEM</title>
 <style>
 :root{color-scheme:dark;--bg:#080d18;--panel:#111a2b;--line:#263650;--muted:#91a2bd;--text:#edf3ff;--accent:#63a6ff;--good:#51d6a0}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% 0%,#152b4b 0,transparent 42%),var(--bg);color:var(--text);font:15px Inter,system-ui,sans-serif}
@@ -145,7 +180,7 @@ main{max-width:1240px;margin:auto;padding:34px 22px}.hero{margin-bottom:26px}.he
 .fieldlist{display:grid;grid-template-columns:repeat(2,1fr);gap:7px}.field{font-size:12px}.pill{display:inline-block;border-radius:99px;padding:3px 8px;background:#153c35;color:var(--good);font-size:10px}.planned{background:#30374a;color:#c0cbe0}
 table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:9px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{color:#a9c5ea}.tablewrap{overflow:auto;max-height:340px}.notice{color:var(--muted);font-size:12px;line-height:1.5;margin-top:16px}.status{margin-top:12px;color:var(--good);min-height:20px}.error{color:#ff9e9e}
 @media(max-width:800px){.upload,.agents{grid-column:span 12}.stats{grid-template-columns:repeat(2,1fr)}header{flex-direction:column}.fieldlist{grid-template-columns:1fr}}
-</style></head><body><header><div><div class="brand">CORTEXX<span> / </span>AI WORKFORCE</div><div class="tag">DATA OPERATIONS PLATFORM · MVP 0.1.0</div></div><div class="tag">DETERMINISTIC CORE · NO PAID API REQUIRED</div></header>
+</style></head><body><header><div><div class="brand">TIMELORE<span> / </span>AI WORKFORCE</div><div class="tag">DATA OPERATIONS PLATFORM · MVP 0.1.0</div></div><div class="tag">DETERMINISTIC CORE · NO PAID API REQUIRED</div></header>
 <main><section class="hero"><div class="tag">WORKSPACE / OVERVIEW</div><h1>Turn raw data into<br>usable intelligence.</h1><p>Upload a spreadsheet, inspect data quality, apply transparent cleaning rules, load a local SQLite database and export an auditable deliverables bundle.</p></section>
 <div class="grid"><section class="panel upload"><h2>01 / Data intake</h2><div class="drop"><div style="font-size:28px">⇧</div><b>Upload a dataset</b><p class="muted">CSV · XLSX · XLSM · Maximum 20 MB</p><input id="file" type="file" accept=".csv,.xlsx,.xlsm"><br><button id="upload" onclick="uploadFile()">Analyze dataset</button></div><div id="status" class="status"></div><div class="notice">Temporary processing workspace. Do not upload confidential or regulated data. Scripts and SQL are never executed.</div></section>
 <section class="panel agents"><h2>02 / Specialist agents</h2><div class="stats"><div class="stat"><b id="total">20</b><small>Catalogued</small></div><div class="stat"><b id="implemented">—</b><small>Implemented</small></div><div class="stat"><b>₹0</b><small>Required API spend</small></div><div class="stat"><b>SQLite</b><small>Local engine</small></div></div><div id="agentlist" class="fieldlist"></div><div class="notice">Implemented capabilities are distinguished from planned specialists. Planned agents are not presented as completed.</div></section>
