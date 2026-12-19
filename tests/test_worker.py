@@ -124,6 +124,12 @@ async def test_expired_final_attempt_is_published_from_outbox(tmp_path):
             )
             await session.commit()
             assert await JobRepository(session).claim_next(worker_id="worker-recovery") is None
+            events = await JobRepository(session).list_events(
+                job_id=job.id, owner_id="worker-test", after_id=0,
+            )
+            assert [event.event_type for event in events] == [
+                "job.created", "job.started", "job.failed",
+            ]
 
         queue = FakeQueue()
         assert await publish_pending_dead_letters(session_factory=factory, queue=queue) == 1
