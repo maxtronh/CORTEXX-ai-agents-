@@ -43,15 +43,16 @@ The observed GitHub Actions run for PR head `3fb8268` passed all four jobs: Pyth
 
 ### M11 — Streaming orchestration and execution events
 
-**Status: Partial.** Ollama chat streaming is present through FastAPI, NestJS and the frontend. Assistant messages are persisted after successful stream completion.
+**Status: Partial — durable job event vertical slice implemented in the current feature branch.** Ollama chat streaming is present through FastAPI, NestJS and the frontend. This branch adds PostgreSQL-backed ordered job lifecycle events, owner-scoped SSE reads, gateway streaming proxy, reconnect cursors and a live Task Runs timeline. The implementation remains subject to CI and review.
+
+See [Phase 2 Durable Job Event Streaming](../engineering/PHASE_2_JOB_EVENT_STREAMING.md).
 
 Remaining:
-- explicit client cancellation and upstream disconnect cleanup;
-- bounded context and timeout policy verified end-to-end;
-- safe handling of partial/error streams and reconnect/resume;
-- stream durable job/agent events to the workbench using SSE or WebSockets;
-- persist event sequence/checkpoints where required;
-- tests for disconnects, partial responses, upstream failure, cancellation and reconnect.
+- explicit user cancellation and upstream disconnect tests for model-chat streams;
+- bounded chat context and timeout policy verified end-to-end;
+- safe handling of partial/error chat streams and reconnect/resume;
+- stream individual LangGraph specialist-agent step events, not only durable job lifecycle events;
+- integration and browser E2E tests for SSE reconnect, disconnect and terminal completion.
 
 ### M12 — Authentication hardening
 
