@@ -193,13 +193,13 @@ async def stream_job_events(
                     "created_at": event.created_at.isoformat(),
                 }
                 yield (
-                    f"id: {event.id}\\n"
-                    f"event: {event.event_type}\\n"
-                    f"data: {json.dumps(payload, separators=(',', ':'), ensure_ascii=False)}\\n\\n"
+                    f"id: {event.id}\n"
+                    f"event: {event.event_type}\n"
+                    f"data: {json.dumps(payload, separators=(',', ':'), ensure_ascii=False)}\n\n"
                 )
             if terminal and len(batch) < 100:
                 return
-            yield ": keep-alive\\n\\n"
+            yield ": keep-alive\n\n"
             await asyncio.sleep(1)
 
     return StreamingResponse(
