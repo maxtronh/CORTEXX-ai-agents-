@@ -60,7 +60,11 @@ The report includes per-task smoke checks, latency and response size. This is no
 
 ## Deployment status
 
-The static Render preview is public. The authenticated MVP API preview is deployed separately and uses HTTP Basic authentication. Render free services have ephemeral filesystems and do not host local Ollama weights or durable background workers. This is a development preview, not a production deployment with durable user data.
+The Vercel frontend is deployed at https://timelore-ai-web.vercel.app from the `apps/web` directory. This is a frontend deployment only: the NestJS gateway, FastAPI AI engine, PostgreSQL, Redis worker, persistent artifact storage, and Ollama model runtime are not yet deployed as one connected cloud stack.
+
+The existing static Render preview remains public. The authenticated MVP API preview is deployed separately and uses HTTP Basic authentication. Render free services have ephemeral filesystems and do not host local Ollama weights or durable background workers. Neither preview is a production deployment with durable user data.
+
+See [Northflank deployment runbook](docs/deployment/NORTHFLANK.md) for the staged backend rollout and required environment configuration. Do not expose secrets in repository files or switch the frontend API URL until the public gateway has passed its health and authentication checks.
 
 ## Compatibility and architecture
 
