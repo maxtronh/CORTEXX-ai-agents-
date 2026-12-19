@@ -21,6 +21,7 @@ TIMELORE is under active phased development. Implemented source code, automated 
 - [Evidence-based implementation milestones](docs/implementation/remaining-milestones.md)
 - [Phase 2 durable job event streaming](docs/engineering/PHASE_2_JOB_EVENT_STREAMING.md)
 - [Phase 3 identity security hardening](docs/engineering/PHASE_3_IDENTITY_HARDENING.md)
+- [Phase 4 durable artifact storage](docs/engineering/PHASE_4_ARTIFACT_STORAGE.md)
 - [Stack migration architecture and phase gates](docs/architecture/STACK_MIGRATION.md)
 
 ## Model-provider policy
