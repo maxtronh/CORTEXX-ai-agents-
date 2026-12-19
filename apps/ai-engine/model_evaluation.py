@@ -8,6 +8,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from model_catalog import get_model_catalog
+
 EVALUATION_CASES: tuple[dict[str, Any], ...] = (
     {
         "id": "basic-arithmetic",
@@ -100,7 +102,12 @@ def run_evaluation(base_url: str, requested_models: list[str] | None = None) -> 
         item["name"] for item in installed
         if isinstance(item, dict) and isinstance(item.get("name"), str)
     )
-    selected = requested_models or installed_names
+    default_chat_models = [
+        str(model["ollama_tag"])
+        for model in get_model_catalog()
+        if model.get("role") in {"general", "coding"}
+    ]
+    selected = requested_models if requested_models is not None else default_chat_models
     missing = [name for name in selected if name not in installed_names]
     results = [evaluate_model(base_url, name) for name in selected if name in installed_names]
     return {
