@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { IDEWorkspace } from "./IDEWorkspace";
 import {
   Activity, ArrowDownToLine, Bot, ChevronDown, CircleAlert, CircleCheck,
   Clock3, Command, Database, FileCode2, FolderKanban, LayoutDashboard, LogOut,
@@ -29,6 +30,7 @@ const apiBase = (import.meta.env.VITE_CONTROL_API_URL ?? "http://localhost:3000"
 const refreshKey = "timelore.refresh-token";
 const navItems = [
   { id: "workspace", label: "Workspace", icon: LayoutDashboard },
+  { id: "ide", label: "IDE Workspace", icon: FileCode2 },
   { id: "chat", label: "AI Chat", icon: MessageSquare },
   { id: "agents", label: "Agent registry", icon: Bot },
   { id: "runs", label: "Task runs", icon: Activity },
@@ -421,7 +423,7 @@ export default function App() {
         <div className="view-heading"><div><div className="eyebrow">AGENTIC DEVELOPMENT ENVIRONMENT <span>·</span> PHASE 1</div><h1>What are we <em>building today?</em></h1><p>Plan work, dispatch supported jobs, and inspect real execution state from one workspace.</p></div><div className="heading-mark"><Command size={24}/><span>WORKBENCH / 01</span></div></div>
         <div className="overview-grid">
           <div className="overview-card"><div className="overview-icon"><Bot/></div><small>REGISTERED AGENTS</small><strong>{registry?.total ?? "—"}</strong><span>{registry ? `${registry.implemented} implemented · ${registry.total-registry.implemented} planned` : "Loading registry…"}</span></div>
-          <div className="overview-card"><div className="overview-icon"><Workflow/></div><small>SUPPORTED JOB TYPES</small><strong>01</strong><span>Data-quality workflow</span></div>
+          <div className="overview-card"><div className="overview-icon"><Workflow/></div><small>SUPPORTED JOB TYPES</small><strong>02</strong><span>Data quality · Multi-agent workflow</span></div>
           <div className="overview-card"><div className="overview-icon"><Database/></div><small>DURABLE TASKS</small><strong>{jobs.length}</strong><span>Persisted in PostgreSQL</span></div>
           <div className="overview-card"><div className="overview-icon"><ShieldCheck/></div><small>IDENTITY</small><strong>SECURE</strong><span>JWT access · rotating refresh</span></div>
         </div>
@@ -446,6 +448,12 @@ export default function App() {
           </section>
         </div>}
       </section>}
+      {activeNav === "ide" && <IDEWorkspace
+        token={token}
+        project={project}
+        onNotice={setNotice}
+        onJobCreated={job => { rememberJob(job); }}
+      />}
       {activeNav === "chat" && <section className="view chat-view">
         <div className="view-heading"><div><div className="eyebrow">LOCAL MODEL WORKSPACE <span>·</span> OLLAMA PROVIDER</div><h1>Talk to your <em>models</em></h1><p>Authenticated requests go through the NestJS gateway to the Ollama provider. Chat sessions and messages are persisted in PostgreSQL and scoped to your account.</p></div></div>
         <section className="panel chat-panel">

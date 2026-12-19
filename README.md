@@ -136,3 +136,17 @@ Session and message queries enforce account ownership. Chat history is restored 
 ### Streaming local-model chat
 
 The workbench uses `POST /api/models/chat/stream` to receive newline-delimited JSON token events from Ollama. The NestJS gateway forwards the response stream without buffering. Assistant text is persisted to the active PostgreSQL session only after the provider emits a successful completion event; interrupted or failed streams are not saved as completed assistant messages.
+
+
+## IDE workspace (Phase 5)
+
+The authenticated web workbench includes a project-scoped IDE workspace backed by the artifact API:
+
+- Browse uploaded project artifacts and inspect extracted text.
+- Create JSON drafts and edit TXT, Markdown, SQL, JSON and CSV files.
+- Save edits as new immutable artifact revisions; existing artifacts are not overwritten.
+- Upload supported CSV, JSON, TXT, Markdown, SQL, PDF, DOCX, XLSX and PPTX files.
+- Submit JSON record arrays to the durable multi-agent job type and inspect worker status and results in the execution console.
+
+The browser console is an execution-status view, not an arbitrary host shell. Multi-agent runs are validated and executed by the existing authenticated PostgreSQL/Redis worker pipeline. PDF and office-document previews are read-only; edits are saved only for text formats.
+
