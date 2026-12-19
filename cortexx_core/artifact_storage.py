@@ -84,7 +84,19 @@ class S3ArtifactStorage:
         if any(part in {".", ".."} for part in self.prefix.split("/") if part):
             raise ValueError("Invalid S3 artifact prefix")
         self.server_side_encryption = server_side_encryption or None
-        self.client = boto3.client("s3", region_name=region, endpoint_url=endpoint_url)
+        client_options: dict[str, object] = {
+            "region_name": region,
+            "endpoint_url": endpoint_url,
+        }
+        access_key = os.getenv("ARTIFACT_S3_ACCESS_KEY_ID", "")
+        secret_key = os.getenv("ARTIFACT_S3_SECRET_ACCESS_KEY", "")
+        session_token = os.getenv("ARTIFACT_S3_SESSION_TOKEN", "")
+        if access_key and secret_key:
+            client_options["aws_access_key_id"] = access_key
+            client_options["aws_secret_access_key"] = secret_key
+            if session_token:
+                client_options["aws_session_token"] = session_token
+        self.client = boto3.client("s3", **client_options)
 
     def _key(self, storage_key: str) -> str:
         _validate_storage_key(storage_key)
