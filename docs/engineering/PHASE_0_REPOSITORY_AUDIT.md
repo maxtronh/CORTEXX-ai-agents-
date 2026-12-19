@@ -19,8 +19,8 @@ A major documentation defect was found: `docs/implementation/remaining-milestone
 - Default branch: `main`.
 - Audited main commit: `0679e04` (streaming Ollama model-alias fix).
 - One open pull request was found: [PR #38](https://github.com/maxtronh/CORTEXX-ai-agents-/pull/38), “Prepare TIMELORE for Northflank deployment”.
-- PR #38 changes 13 files and proposes shared agent-registry extraction, standalone registry serving, bounded one-shot worker execution, Docker build-argument support, deployment documentation, and README deployment-status corrections.
-- The GitHub Actions run observed for PR #38 head `3fb8268` completed successfully. Its four jobs passed: `python-checks`, `frontend-build`, `gateway-build`, and `compose-validation`.
+- At initial Phase 0 inspection, PR #38 changed 13 files and proposed shared agent-registry extraction, standalone registry serving, bounded one-shot worker execution, Docker build-argument support, deployment documentation, and README deployment-status corrections. A subsequent deployment review found that the worker image omitted `multi_agent_workflows.py`; a follow-up Dockerfile commit adds that module and a build-time `import worker` smoke check. PR #38 now changes 14 files.
+- The original GitHub Actions run for PR #38 head `3fb8268` passed all four jobs: `python-checks`, `frontend-build`, `gateway-build`, and `compose-validation`. The follow-up worker-image fix at `9836378` also passed all four jobs, including the Docker image build with the import smoke check.
 - PR #38 remains open and is not part of the audited `main` baseline. Its changes must not be assumed present on `main`.
 - CodeRabbit did not provide a completed code review in the observed PR discussion; its bot message stated automatic reviews were unavailable for repositories below its star threshold and later reported a review rate limit. Treat manual review as still required.
 - No branch protection or merge action was performed as part of this audit.
