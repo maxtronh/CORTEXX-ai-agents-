@@ -334,7 +334,12 @@ def _bi_report(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dic
     "A04": _profile,
     "A05": _clean,
     "A12": _quality,
-    "A13": _analytics,\n    "A06": _schema_designer,\n    "A08": _postgres_schema,\n    "A09": _mysql_schema,\n    "A14": _visualization,\n    "A15": _bi_report,
+    "A13": _analytics,
+    "A06": _schema_designer,
+    "A08": _postgres_schema,
+    "A09": _mysql_schema,
+    "A14": _visualization,
+    "A15": _bi_report,
 }
 
 
