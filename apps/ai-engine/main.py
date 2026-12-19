@@ -107,6 +107,7 @@ app.include_router(identity_router)
 app.include_router(workbench_router)
 app.include_router(model_router)
 app.include_router(model_router)
+app.add_middleware(AuthenticationRateLimitMiddleware)
 app.add_middleware(
     DataQualityBodyLimitMiddleware,
     max_bytes=DATA_QUALITY_MAX_BODY_BYTES,
