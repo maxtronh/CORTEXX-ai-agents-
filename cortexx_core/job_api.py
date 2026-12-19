@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from cortexx_core.api_auth import authenticated_user
@@ -148,3 +150,64 @@ async def cancel_job(
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return JobResponse.model_validate(job)
+
+
+@router.get("/jobs/{job_id}/events")
+async def stream_job_events(
+    job_id: str,
+    request: Request,
+    last_event_id: int = Header(default=0, alias="Last-Event-ID", ge=0),
+    owner_id: str = Depends(authenticated_user),
+):
+    """Stream persisted job lifecycle events using owner-scoped, resumable SSE."""
+    session_factory = getattr(request.app.state, "session_factory", None)
+    if session_factory is None:
+        raise HTTPException(status_code=503, detail="Persistence is not initialized")
+    async with session_factory() as session:
+        job = await JobRepository(session).get_owned(job_id=job_id, owner_id=owner_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    async def events():
+        cursor = last_event_id
+        terminal_states = {"completed", "failed", "cancelled"}
+        while True:
+            if await request.is_disconnected():
+                return
+            async with session_factory() as session:
+                repository = JobRepository(session)
+                current = await repository.get_owned(job_id=job_id, owner_id=owner_id)
+                if current is None:
+                    return
+                batch = await repository.list_events(
+                    job_id=job_id, owner_id=owner_id, after_id=cursor, limit=100,
+                )
+                terminal = current.status in terminal_states
+            for event in batch:
+                cursor = event.id
+                payload = {
+                    "id": event.id,
+                    "job_id": event.job_id,
+                    "event_type": event.event_type,
+                    "payload": event.payload,
+                    "created_at": event.created_at.isoformat(),
+                }
+                yield (
+                    f"id: {event.id}\\n"
+                    f"event: {event.event_type}\\n"
+                    f"data: {json.dumps(payload, separators=(',', ':'), ensure_ascii=False)}\\n\\n"
+                )
+            if terminal and len(batch) < 100:
+                return
+            yield ": keep-alive\\n\\n"
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
