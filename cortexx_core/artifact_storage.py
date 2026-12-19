@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -9,6 +10,12 @@ from pathlib import Path
 from typing import Protocol
 
 from botocore.exceptions import ClientError
+
+
+def _validate_storage_key(storage_key: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", storage_key or ""):
+        raise ValueError("Invalid artifact storage key")
+    return storage_key
 
 
 @dataclass(frozen=True)
@@ -32,8 +39,7 @@ class LocalArtifactStorage:
         self.root = root.resolve()
 
     def _path(self, storage_key: str) -> Path:
-        if not storage_key or Path(storage_key).name != storage_key or storage_key in {".", ".."}:
-            raise ValueError("Invalid artifact storage key")
+        _validate_storage_key(storage_key)
         candidate = (self.root / storage_key).resolve()
         if candidate.parent != self.root:
             raise ValueError("Invalid artifact storage key")
@@ -75,12 +81,13 @@ class S3ArtifactStorage:
 
         self.bucket = bucket
         self.prefix = prefix.strip("/")
+        if any(part in {".", ".."} for part in self.prefix.split("/") if part):
+            raise ValueError("Invalid S3 artifact prefix")
         self.server_side_encryption = server_side_encryption or None
         self.client = boto3.client("s3", region_name=region, endpoint_url=endpoint_url)
 
     def _key(self, storage_key: str) -> str:
-        if not storage_key or Path(storage_key).name != storage_key or storage_key in {".", ".."}:
-            raise ValueError("Invalid artifact storage key")
+        _validate_storage_key(storage_key)
         return f"{self.prefix}/{storage_key}" if self.prefix else storage_key
 
     async def put_file(
