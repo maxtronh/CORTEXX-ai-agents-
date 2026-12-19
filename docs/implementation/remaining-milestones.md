@@ -43,7 +43,7 @@ The original GitHub Actions run for PR head `3fb8268` passed all four jobs. A fo
 
 ### M11 — Streaming orchestration and execution events
 
-**Status: Partial — durable job event vertical slice implemented in the current feature branch.** Ollama chat streaming is present through FastAPI, NestJS and the frontend. This branch adds PostgreSQL-backed ordered job lifecycle events, owner-scoped SSE reads, gateway streaming proxy, reconnect cursors and a live Task Runs timeline. The implementation remains subject to CI and review.
+**Status: Partial — durable job event vertical slice implemented and CI-verified.** Ollama chat streaming is present through FastAPI, NestJS and the frontend. This branch adds PostgreSQL-backed ordered job lifecycle events, owner-scoped SSE reads, gateway streaming proxy, reconnect cursors and a live Task Runs timeline. The current PR head passed Python tests, PostgreSQL/SQLite migrations, frontend build, gateway build and Docker Compose image validation. Manual review remains pending.
 
 See [Phase 2 Durable Job Event Streaming](../engineering/PHASE_2_JOB_EVENT_STREAMING.md).
 
