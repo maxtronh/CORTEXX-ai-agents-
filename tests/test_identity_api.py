@@ -51,6 +51,8 @@ async def test_registration_login_refresh_rotation_and_me(tmp_path, monkeypatch)
 
             wrong_password = await client.post("/api/auth/login", json={"email": "person@example.com", "password": "wrong-password-long"})
             assert wrong_password.status_code == 401
+            unknown_user = await client.post("/api/auth/login", json={"email": "unknown@example.com", "password": "unknown-password-long"})
+            assert unknown_user.status_code == 401
 
             logged_in = await client.post("/api/auth/login", json={"email": "person@example.com", "password": body["password"]})
             assert logged_in.status_code == 200
@@ -74,7 +76,7 @@ async def test_registration_login_refresh_rotation_and_me(tmp_path, monkeypatch)
 
             async with factory() as session:
                 audit_events = await session.execute(
-                    select(AuditEvent.event_type, AuditEvent.details)
+                    select(AuditEvent.event_type, AuditEvent.actor_id, AuditEvent.details)
                     .where(AuditEvent.resource_type == "identity")
                     .order_by(AuditEvent.created_at, AuditEvent.id)
                 )
@@ -87,6 +89,10 @@ async def test_registration_login_refresh_rotation_and_me(tmp_path, monkeypatch)
                 assert "identity.refresh_reuse_detected" in event_types
                 assert "identity.logout" in event_types
                 serialized_details = str([row.details for row in event_rows])
+                anonymous_actors = [row.actor_id for row in event_rows if row.actor_id.startswith("anonymous:")]
+                assert anonymous_actors
+                assert all("unknown@example.com" not in actor for actor in anonymous_actors)
+                assert "unknown@example.com" not in serialized_details
                 assert old_refresh not in serialized_details
                 assert new_refresh not in serialized_details
                 assert body["password"] not in serialized_details
