@@ -31,7 +31,7 @@ Identity operations now write safe, structured records to the existing PostgreSQ
 - logout;
 - password change and refresh-session revocation.
 
-Audit records do not store passwords, raw access/refresh tokens, or raw email addresses for unknown-user login attempts. Unknown email identifiers are represented by a one-way SHA-256-derived actor reference. Event details contain reason codes and non-secret metadata only.
+Audit records do not store passwords, raw access/refresh tokens, or raw email addresses for unknown-user login attempts. Unknown email identifiers are represented by an HMAC-SHA256 actor reference keyed with the configured JWT secret, preventing straightforward offline email dictionary recovery. Event details contain reason codes and non-secret metadata only.
 
 ### 2.2 Administrator privilege freshness
 
