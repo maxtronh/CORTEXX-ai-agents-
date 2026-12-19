@@ -56,15 +56,17 @@ Remaining:
 
 ### M12 — Authentication hardening
 
-**Status: Partial.** Registration, login, refresh rotation, logout, password change, role checks and rate-limit middleware exist.
+**Status: Partial — security audit and current-admin-role checks implemented in Phase 3.** Existing registration, login, refresh rotation/reuse detection, logout, password change, first-admin bootstrap and Redis rate-limit controls are preserved. This branch adds privacy-safe identity audit events and database revalidation of administrator role and active status on the admin user-list endpoint.
+
+See [Phase 3 Identity Security Hardening](../engineering/PHASE_3_IDENTITY_HARDENING.md).
 
 Remaining:
-- password reset and email verification;
-- account lifecycle and operator-controlled first-admin bootstrap review;
-- login/register/refresh abuse and distributed rate-limit strategy;
+- password reset and email verification with a configured transactional email provider;
+- account lifecycle/admin mutation APIs with audited changes;
+- trusted-proxy-aware client identity and distributed abuse controls;
 - refresh-token cookie/CSRF/CSP architecture decision;
-- token reuse, privilege change, brute-force and cross-account isolation tests;
-- security audit events and credential rotation runbook.
+- explicit access-token revocation strategy, MFA/passkeys and broader security review;
+- credential rotation and incident runbooks.
 
 ### M13 — Artifact and file pipeline
 
