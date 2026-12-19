@@ -230,7 +230,7 @@ def _schema_sql(records: list[dict[str, Any]], parameters: dict[str, Any], diale
             "sql_type": sql_type,
             "nullable": any(_is_missing(value) for value in values),
         })
-    statement = f"CREATE TABLE {table} (\\n" + ",\\n".join(definitions) + "\\n);"
+    statement = f"CREATE TABLE {table} (\n" + ",\n".join(definitions) + "\n);"
     return {
         "dialect": dialect,
         "table_name": table.strip('"`'),
@@ -326,7 +326,7 @@ def _bi_report(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dic
     return {
         "title": title,
         "format": "markdown",
-        "content": "\\n".join(lines),
+        "content": "\n".join(lines),
         "profile": profile,
         "analytics": analytics,
     }
