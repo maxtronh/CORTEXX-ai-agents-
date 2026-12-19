@@ -206,8 +206,7 @@ class OllamaProvider:
     async def stream_chat(self, request: ChatRequest):
         model = self.resolve_model(request)
         models = await self.list_models()
-        if model not in {item["name"] for item in models}:
-            raise HTTPException(status_code=422, detail="Selected model is not installed in Ollama")
+        model = self.resolve_installed_name(model, models)
         payload = {
             "model": model,
             "messages": self._messages_payload(request),
