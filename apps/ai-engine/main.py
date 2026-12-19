@@ -18,6 +18,7 @@ from cortexx_core.workbench_api import router as workbench_router
 from model_gateway import router as model_router
 from cortexx_core.persistence.postgres import make_engine, make_session_factory
 from cortexx_core.persistence.redis_adapters import create_redis_client
+from cortexx_core.security_middleware import AuthenticationRateLimitMiddleware
 from model_gateway import router as model_router
 
 APP_VERSION = "0.2.0"
