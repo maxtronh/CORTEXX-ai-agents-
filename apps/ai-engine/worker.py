@@ -247,7 +247,69 @@ async def run_worker(stop_event: asyncio.Event) -> None:
         await engine.dispose()
 
 
+async def run_worker_once() -> None:
+    """Process at most one durable job; suitable for a scheduled container job."""
+    engine = make_engine()
+    session_factory = make_session_factory(engine)
+    redis_client = create_redis_client()
+    queue = QueueAdapter(redis_client)
+    worker_id = os.getenv("WORKER_ID") or f"worker-{uuid4().hex[:12]}"
+    processed = False
+    try:
+        try:
+            await queue.ping()
+            await queue.ensure_group()
+            pending = await queue.claim_pending(
+                consumer=worker_id, min_idle_ms=RECLAIM_IDLE_MS, count=1,
+            )
+            if pending:
+                message_id, fields = pending[0]
+                await process_job(
+                    session_factory=session_factory, queue=queue,
+                    worker_id=worker_id, job_id=fields.get("job_id"),
+                    message_id=message_id,
+                )
+                processed = True
+
+            if not processed:
+                messages = await queue.read_new(consumer=worker_id, count=1, block_ms=100)
+                if messages:
+                    message_id, fields = messages[0]
+                    await process_job(
+                        session_factory=session_factory, queue=queue,
+                        worker_id=worker_id, job_id=fields.get("job_id"),
+                        message_id=message_id,
+                    )
+                    processed = True
+        except RedisError:
+            logger.exception("Redis unavailable; scheduled worker will use PostgreSQL recovery")
+
+        if not processed:
+            # PostgreSQL remains the durable source of truth; Redis is only the fast notification path.
+            await process_job(
+                session_factory=session_factory, queue=queue,
+                worker_id=worker_id, job_id=None, message_id=None,
+            )
+        await publish_pending_dead_letters(session_factory=session_factory, queue=queue)
+    finally:
+        await redis_client.aclose()
+        await engine.dispose()
+
+
 async def main() -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="TIMELORE durable job worker")
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="process at most one job and exit (for scheduled job runners)",
+    )
+    args = parser.parse_args()
+    if args.once:
+        await run_worker_once()
+        return
+
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):

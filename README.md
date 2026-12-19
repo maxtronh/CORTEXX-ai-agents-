@@ -13,6 +13,14 @@ A modular data-operations and multi-agent workspace. The system is built around 
 - Storage: PostgreSQL (operational source of truth), MongoDB (document/context records), Redis (cache/queue)
 - Local infrastructure: Docker Compose
 
+## Engineering status and roadmap
+
+TIMELORE is under active phased development. Implemented source code, automated tests, and production readiness are tracked separately; a component or registry entry alone does not mean a production capability is complete.
+
+- [Phase 0 repository and engineering audit](docs/engineering/PHASE_0_REPOSITORY_AUDIT.md)
+- [Evidence-based implementation milestones](docs/implementation/remaining-milestones.md)
+- [Stack migration architecture and phase gates](docs/architecture/STACK_MIGRATION.md)
+
 ## Model-provider policy
 
 TIMELORE does not depend on Gemini API or paid hosted inference APIs. Ollama is the local inference boundary. Model weights are pulled into a local Ollama data volume and are never committed to Git. The initial catalogue includes Qwen3 4B, Granite 4.0 Micro, Nomic Embed Text v1.5 and optional GLM-OCR. Qwen2.5-Coder 3B is excluded from the default commercial-oriented model pool because its official repository carries a non-commercial research license unless a separate commercial license is obtained.
@@ -60,7 +68,11 @@ The report includes per-task smoke checks, latency and response size. This is no
 
 ## Deployment status
 
-The static Render preview is public. The authenticated MVP API preview is deployed separately and uses HTTP Basic authentication. Render free services have ephemeral filesystems and do not host local Ollama weights or durable background workers. This is a development preview, not a production deployment with durable user data.
+The Vercel frontend is deployed at https://timelore-ai-web.vercel.app from the `apps/web` directory. This is a frontend deployment only: the NestJS gateway, FastAPI AI engine, PostgreSQL, Redis worker, persistent artifact storage, and Ollama model runtime are not yet deployed as one connected cloud stack.
+
+The existing static Render preview remains public. The authenticated MVP API preview is deployed separately and uses HTTP Basic authentication. Render free services have ephemeral filesystems and do not host local Ollama weights or durable background workers. Neither preview is a production deployment with durable user data.
+
+See [Northflank deployment runbook](docs/deployment/NORTHFLANK.md) for the staged backend rollout and required environment configuration. Do not expose secrets in repository files or switch the frontend API URL until the public gateway has passed its health and authentication checks.
 
 ## Compatibility and architecture
 

@@ -12,6 +12,7 @@ from cortexx_core.data import clean_dataframe, descriptive_analytics, profile_da
 from cortexx_core.reports import build_quality_bundle
 from cortexx_core.sqlite_store import create_sqlite_database
 from cortexx_core.workspaces import load_active_dataframe, load_source_dataframe, workspace_directory
+from cortexx_core.agent_registry import AGENTS
 
 APP_VERSION = "0.2.0"
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -54,27 +55,7 @@ app = FastAPI(title="TIMELORE AI SYSTEM", version=APP_VERSION, description="Loca
 app.add_middleware(PreviewAuthMiddleware)
 SESSIONS: dict[str, dict[str, Any]] = {}
 
-AGENTS = [
-{"id":"A01","name":"Document Intake","domain":"documents","status":"planned"},
-{"id":"A02","name":"OCR & Text Extraction","domain":"documents","status":"planned"},
-{"id":"A03","name":"Spreadsheet Analyst","domain":"data","status":"implemented"},
-{"id":"A04","name":"Data Profiler","domain":"data","status":"implemented"},
-{"id":"A05","name":"Data Cleaner","domain":"data","status":"implemented"},
-{"id":"A06","name":"Schema Designer","domain":"database","status":"implemented"},
-{"id":"A07","name":"SQLite Data Engineer","domain":"database","status":"implemented"},
-{"id":"A08","name":"PostgreSQL Connector","domain":"database","status":"planned"},
-{"id":"A09","name":"MySQL Connector","domain":"database","status":"planned"},
-{"id":"A10","name":"ETL Orchestrator","domain":"pipelines","status":"planned"},
-{"id":"A11","name":"API Data Extractor","domain":"integration","status":"planned"},
-{"id":"A12","name":"Quality Assurance","domain":"quality","status":"implemented"},
-{"id":"A13","name":"Descriptive Analytics","domain":"analytics","status":"implemented"},
-{"id":"A14","name":"Visualization Analyst","domain":"analytics","status":"planned"},
-{"id":"A15","name":"BI Report Builder","domain":"reporting","status":"planned"},
-{"id":"A16","name":"PDF Report Generator","domain":"reporting","status":"planned"},
-{"id":"A17","name":"Presentation Builder","domain":"reporting","status":"planned"},
-{"id":"A18","name":"Workflow Automator","domain":"automation","status":"planned"},
-{"id":"A19","name":"Provenance & Audit","domain":"governance","status":"implemented"},
-{"id":"A20","name":"Delivery Packager","domain":"delivery","status":"implemented"}]
+
 
 def get_dir(sid: str) -> Path:
     return workspace_directory(WORKDIR, sid, SESSIONS)

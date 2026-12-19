@@ -14,7 +14,7 @@ def test_agent_registry_preserves_twenty_specialists():
     payload = agents()
     assert payload["total"] == 20
     assert len(payload["agents"]) == 20
-    assert payload["implemented"] == 9
+    assert payload["implemented"] == 13
     assert all(agent["status"] in {"implemented", "planned"} for agent in payload["agents"])
 
 
