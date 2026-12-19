@@ -9,7 +9,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from cortexx_core.api_auth import authenticated_user
-from cortexx_core.persistence.postgres import JobRepository, ProjectRepository
+from sqlalchemy import select
+
+from cortexx_core.persistence.postgres import Job, JobRepository, Project, ProjectRepository
 from cortexx_core.persistence.redis_adapters import QueueAdapter
 from redis.exceptions import RedisError
 
