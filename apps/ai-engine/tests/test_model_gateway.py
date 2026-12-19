@@ -171,15 +171,15 @@ async def test_embed_rejects_inconsistent_dimensions():
 async def test_stream_chat_resolves_implicit_latest_alias():
     def handler(request):
         payload = json.loads(request.content)
-        assert payload["model"] == "qwen3:4b"
+        assert payload["model"] == "qwen3:latest"
         return httpx.Response(
             200,
-            content='{"message":{"content":"ok"},"done":true,"model":"qwen3:4b"}\\n',
+            content='{"message":{"content":"ok"},"done":true,"model":"qwen3:latest"}\\n',
         )
 
     provider = OllamaProvider()
     provider.transport = httpx.MockTransport(handler)
-    provider.list_models = AsyncMock(return_value=[{"name": "qwen3:4b"}])
+    provider.list_models = AsyncMock(return_value=[{"name": "qwen3:latest"}])
     request = ChatRequest(
         model="qwen3",
         messages=[ChatMessage(role="user", content="Say ok")],
