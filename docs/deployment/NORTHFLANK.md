@@ -84,7 +84,7 @@ The Dockerfile applies Alembic migrations before starting Uvicorn. Deploy the AI
 - Private port: `11434`
 - Attach a persistent volume at `/root/.ollama` so downloaded weights survive restarts.
 - Configure the AI engine's `OLLAMA_BASE_URL` to the private service hostname.
-- Pull only the approved local model catalogue from `docs/models/LOCAL_MODEL_STRATEGY.md`.
+- Pull only the approved model catalogue from `docs/models/LOCAL_MODEL_STRATEGY.md` by running `sh scripts/pull-cloud-models.sh` inside the Ollama container. Set `INCLUDE_OCR=1` to include optional OCR.
 - CPU inference is possible but can be slow. GPU workloads are usage-billed and must not be enabled without checking the projected cost first.
 
 ## Secrets and data safety
