@@ -12,6 +12,7 @@ MAX_WORKFLOW_RECORDS = 10_000
 
 class MultiAgentState(TypedDict, total=False):
     records: list[dict[str, Any]]
+    cleaned_records: list[dict[str, Any]]
     table_name: str
     dialect: str
     chart_type: str
