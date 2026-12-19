@@ -1,3 +1,4 @@
+import base64
 import json
 import sys
 from unittest.mock import AsyncMock
@@ -43,7 +44,32 @@ def test_role_routing_uses_curated_local_models():
     provider = OllamaProvider()
     assert provider.resolve_model(ChatRequest(role="general", messages=[ChatMessage(role="user", content="hi")])) == "qwen3:4b"
     assert provider.resolve_model(ChatRequest(role="coding", messages=[ChatMessage(role="user", content="hi")])) == "granite4:micro"
-    assert provider.resolve_model(ChatRequest(role="document_ocr", messages=[ChatMessage(role="user", content="hi")])) == "glm-ocr"
+
+
+def test_ocr_role_requires_image_payload():
+    with pytest.raises(ValidationError):
+        ChatRequest(role="document_ocr", messages=[ChatMessage(role="user", content="Read this document")])
+
+
+def test_ocr_role_accepts_bounded_base64_image():
+    image = base64.b64encode(b"fake-image-bytes").decode("ascii")
+    request = ChatRequest(
+        role="document_ocr",
+        messages=[ChatMessage(role="user", content="Extract the text", images=[image])],
+    )
+    payload = OllamaProvider._messages_payload(request)
+    assert payload[0]["images"] == [image]
+
+
+def test_invalid_image_payload_is_rejected():
+    with pytest.raises(ValidationError):
+        ChatMessage(role="user", content="Read this", images=["not-base64"])
+
+
+def test_images_are_restricted_to_document_ocr_role():
+    image = base64.b64encode(b"fake-image-bytes").decode("ascii")
+    with pytest.raises(ValidationError):
+        ChatRequest(role="general", messages=[ChatMessage(role="user", content="Read this", images=[image])])
 
 
 def test_explicit_model_override_is_preserved():
