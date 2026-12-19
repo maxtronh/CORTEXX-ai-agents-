@@ -15,6 +15,7 @@ from agent_runtime import AgentTask, execute_agent_task
 from cortexx_core.job_api import router as durable_jobs_router
 from cortexx_core.identity_api import router as identity_router
 from cortexx_core.workbench_api import router as workbench_router
+from cortexx_core.artifact_api import router as artifact_router
 from model_gateway import router as model_router
 from cortexx_core.persistence.postgres import make_engine, make_session_factory
 from cortexx_core.persistence.redis_adapters import create_redis_client
@@ -104,6 +105,7 @@ app = FastAPI(
 app.include_router(durable_jobs_router)
 app.include_router(identity_router)
 app.include_router(workbench_router)
+app.include_router(artifact_router)
 app.include_router(model_router)
 app.include_router(model_router)
 app.add_middleware(
