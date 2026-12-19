@@ -1,3 +1,7 @@
+param(
+  [switch]$IncludeOcr
+)
+
 $ErrorActionPreference = "Stop"
 
 # Start the optional local Ollama service. Model weights stay in the ollama_data volume.
@@ -5,9 +9,13 @@ docker compose --profile models up -d ollama
 
 $models = @(
   "qwen3:4b",
-  "qwen2.5-coder:3b",
+  "granite4:micro",
   "nomic-embed-text"
 )
+
+if ($IncludeOcr) {
+  $models += "glm-ocr"
+}
 
 foreach ($model in $models) {
   Write-Host "Pulling $model into the local Ollama volume..."
@@ -17,5 +25,5 @@ foreach ($model in $models) {
   }
 }
 
-Write-Host "Base local model set is ready. GLM-OCR is intentionally excluded until its upstream license is verified."
+Write-Host "Local model set is ready."
 docker compose exec ollama ollama list
