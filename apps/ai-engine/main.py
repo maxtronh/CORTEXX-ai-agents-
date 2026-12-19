@@ -17,12 +17,12 @@ from cortexx_core.identity_api import router as identity_router
 from cortexx_core.workbench_api import router as workbench_router
 from cortexx_core.artifact_api import router as artifact_router
 from model_gateway import router as model_router
+from model_catalog_api import router as model_catalog_router
 from cortexx_core.persistence.postgres import make_engine, make_session_factory
 from cortexx_core.persistence.redis_adapters import create_redis_client
 from cortexx_core.security_middleware import AuthenticationRateLimitMiddleware
-from model_gateway import router as model_router
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.2.1"
 LEGACY_API_URL = os.getenv("LEGACY_API_URL", "http://localhost:8000").rstrip("/")
 DATA_QUALITY_MAX_BODY_BYTES = 8 * 1024 * 1024
 
@@ -98,9 +98,9 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(
-    title="CORTEXX AI & Data Plane",
+    title="TIMELORE AI & Data Plane",
     version=APP_VERSION,
-    description="AI/data service boundary with legacy MVP compatibility routing.",
+    description="Local-model AI/data service boundary with deterministic execution fallback.",
     lifespan=lifespan,
 )
 app.include_router(durable_jobs_router)
@@ -108,7 +108,7 @@ app.include_router(identity_router)
 app.include_router(workbench_router)
 app.include_router(artifact_router)
 app.include_router(model_router)
-app.include_router(model_router)
+app.include_router(model_catalog_router)
 app.add_middleware(AuthenticationRateLimitMiddleware)
 app.add_middleware(
     DataQualityBodyLimitMiddleware,
