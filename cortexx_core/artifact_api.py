@@ -127,7 +127,7 @@ async def upload_artifact(
     size = 0
     staged = tempfile.NamedTemporaryFile(prefix="timelore-upload-", suffix=".tmp", delete=False)
     staged_path = Path(staged.name)
-    stored = False
+    storage = None
     media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     try:
         with staged:
@@ -149,7 +149,6 @@ async def upload_artifact(
         await storage.put_file(
             storage_key, staged_path, content_type=media_type, sha256=digest.hexdigest(),
         )
-        stored = True
         artifact = Artifact(
             id=artifact_id,
             project_id=project_id,
@@ -165,9 +164,9 @@ async def upload_artifact(
         await session.refresh(artifact)
         return artifact
     except Exception:
-        if stored:
+        if storage is not None:
             try:
-                await get_artifact_storage(STORAGE_ROOT).delete(storage_key)
+                await storage.delete(storage_key)
             except Exception:
                 pass
         raise
