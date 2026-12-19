@@ -160,5 +160,8 @@ async def test_embed_rejects_inconsistent_dimensions():
     provider.transport = httpx.MockTransport(lambda request: httpx.Response(200, json={
         "embeddings": [[0.1, 0.2], [0.3]],
     }))
-    with pytest.raises(Exception):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as error:
         await provider.embed(EmbeddingRequest(input=["one", "two"]))
+    assert error.value.status_code == 502
