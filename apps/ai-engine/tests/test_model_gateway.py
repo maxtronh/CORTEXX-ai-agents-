@@ -72,6 +72,19 @@ def test_images_are_restricted_to_document_ocr_role():
         ChatRequest(role="general", messages=[ChatMessage(role="user", content="Read this", images=[image])])
 
 
+def test_ollama_latest_alias_is_resolved():
+    provider = OllamaProvider()
+    assert provider.resolve_installed_name("glm-ocr", [{"name": "glm-ocr:latest"}]) == "glm-ocr:latest"
+
+
+def test_uninstalled_model_is_rejected():
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as error:
+        OllamaProvider.resolve_installed_name("qwen3:4b", [{"name": "granite4:micro"}])
+    assert error.value.status_code == 422
+
+
 def test_explicit_model_override_is_preserved():
     provider = OllamaProvider()
     request = ChatRequest(model="custom-local:latest", role="coding", messages=[ChatMessage(role="user", content="hi")])
