@@ -165,3 +165,25 @@ async def test_embed_rejects_inconsistent_dimensions():
     with pytest.raises(HTTPException) as error:
         await provider.embed(EmbeddingRequest(input=["one", "two"]))
     assert error.value.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_stream_chat_resolves_implicit_latest_alias():
+    def handler(request):
+        payload = json.loads(request.content)
+        assert payload["model"] == "qwen3:latest"
+        return httpx.Response(
+            200,
+            content='{"message":{"content":"ok"},"done":true,"model":"qwen3:latest"}\n',
+        )
+
+    provider = OllamaProvider()
+    provider.transport = httpx.MockTransport(handler)
+    provider.list_models = AsyncMock(return_value=[{"name": "qwen3:latest"}])
+    request = ChatRequest(
+        model="qwen3",
+        messages=[ChatMessage(role="user", content="Say ok")],
+    )
+    stream = await provider.stream_chat(request)
+    events = [json.loads(line) async for line in stream]
+    assert events[-1]["done"] is True
