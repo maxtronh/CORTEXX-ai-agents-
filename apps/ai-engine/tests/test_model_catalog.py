@@ -7,16 +7,25 @@ from model_catalog import get_model_catalog
 from model_evaluation import EVALUATION_CASES, score_response
 
 
-def test_catalog_has_local_models_and_no_hosted_provider():
+def test_catalog_has_only_local_ollama_models():
     catalog = get_model_catalog()
-    tags = {item["ollama_tag"] for item in catalog}
-    assert {"qwen3:4b", "qwen2.5-coder:3b", "nomic-embed-text"} <= tags
-    assert all(item["provider"] == "ollama" for item in catalog if "provider" in item) is True
+    assert {item["ollama_tag"] for item in catalog} == {
+        "qwen3:4b",
+        "granite4:micro",
+        "nomic-embed-text",
+        "glm-ocr",
+    }
+    assert all(item["provider"] == "ollama" for item in catalog)
 
 
-def test_catalog_marks_unverified_license_instead_of_assuming_permission():
-    ocr = next(item for item in get_model_catalog() if item["id"] == "ocr")
-    assert ocr["license_verified"] is False
+def test_model_licenses_are_explicit_and_verified():
+    catalog = get_model_catalog()
+    by_id = {item["id"]: item for item in catalog}
+    assert by_id["general-small"]["license"] == "Apache-2.0"
+    assert by_id["coding-small"]["license"] == "Apache-2.0"
+    assert by_id["embeddings"]["license"] == "Apache-2.0"
+    assert by_id["ocr"]["license"] == "MIT"
+    assert all(item["license_verified"] is True for item in catalog)
 
 
 def test_catalog_returns_detached_records():
