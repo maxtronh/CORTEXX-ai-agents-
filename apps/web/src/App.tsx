@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { IDEWorkspace } from "./IDEWorkspace";
 import {
   Activity, ArrowDownToLine, Bot, ChevronDown, CircleAlert, CircleCheck,
   Clock3, Command, Database, FileCode2, FolderKanban, LayoutDashboard, LogOut,
@@ -29,6 +30,7 @@ const apiBase = (import.meta.env.VITE_CONTROL_API_URL ?? "http://localhost:3000"
 const refreshKey = "timelore.refresh-token";
 const navItems = [
   { id: "workspace", label: "Workspace", icon: LayoutDashboard },
+  { id: "ide", label: "IDE Workspace", icon: FileCode2 },
   { id: "chat", label: "AI Chat", icon: MessageSquare },
   { id: "agents", label: "Agent registry", icon: Bot },
   { id: "runs", label: "Task runs", icon: Activity },
@@ -446,6 +448,12 @@ export default function App() {
           </section>
         </div>}
       </section>}
+      {activeNav === "ide" && <IDEWorkspace
+        token={token}
+        project={project}
+        onNotice={setNotice}
+        onJobCreated={job => { rememberJob(job); setActiveNav("runs"); }}
+      />}
       {activeNav === "chat" && <section className="view chat-view">
         <div className="view-heading"><div><div className="eyebrow">LOCAL MODEL WORKSPACE <span>·</span> OLLAMA PROVIDER</div><h1>Talk to your <em>models</em></h1><p>Authenticated requests go through the NestJS gateway to the Ollama provider. Chat sessions and messages are persisted in PostgreSQL and scoped to your account.</p></div></div>
         <section className="panel chat-panel">
