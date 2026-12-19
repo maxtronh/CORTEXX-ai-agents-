@@ -1,11 +1,12 @@
 from __future__ import annotations
-import hashlib, os, sqlite3, tempfile, time, uuid
+import base64, hashlib, hmac, os, sqlite3, tempfile, time, uuid
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from cortexx_core.data import clean_dataframe, descriptive_analytics, profile_dataframe, read_table, safe_filename
 from cortexx_core.reports import build_quality_bundle
@@ -16,7 +17,41 @@ APP_VERSION = "0.2.0"
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 WORKDIR = Path(tempfile.gettempdir()) / "cortexx-workforce"
 WORKDIR.mkdir(parents=True, exist_ok=True)
+class PreviewAuthMiddleware(BaseHTTPMiddleware):
+    """Require HTTP Basic auth for the public demo; keep the health probe public."""
+
+    async def dispatch(self, request: Request, call_next):
+        if request.url.path == "/health":
+            return await call_next(request)
+
+        expected_user = os.getenv("PREVIEW_USERNAME", "")
+        expected_password = os.getenv("PREVIEW_PASSWORD", "")
+        if not expected_user or not expected_password:
+            return JSONResponse(status_code=503, content={"detail": "Preview access is not configured"})
+
+        authorization = request.headers.get("authorization", "")
+        try:
+            scheme, encoded = authorization.split(" ", 1)
+            if scheme.lower() != "basic":
+                raise ValueError("Unsupported authentication scheme")
+            decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+            supplied_user, supplied_password = decoded.split(":", 1)
+        except (ValueError, UnicodeDecodeError):
+            supplied_user, supplied_password = "", ""
+
+        valid_user = hmac.compare_digest(supplied_user, expected_user)
+        valid_password = hmac.compare_digest(supplied_password, expected_password)
+        if not (valid_user and valid_password):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Authentication required"},
+                headers={"WWW-Authenticate": 'Basic realm="TIMELORE Preview"'},
+            )
+        return await call_next(request)
+
+
 app = FastAPI(title="TIMELORE AI SYSTEM", version=APP_VERSION, description="Local-first data operations and AI workspace preview")
+app.add_middleware(PreviewAuthMiddleware)
 SESSIONS: dict[str, dict[str, Any]] = {}
 
 AGENTS = [
