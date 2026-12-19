@@ -70,6 +70,18 @@ class ChatRequest(BaseModel):
         return self
 
 
+class EmbeddingRequest(BaseModel):
+    model: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9._:/-]{1,120}$")
+    input: list[str] = Field(min_length=1, max_length=32)
+
+    @field_validator("input")
+    @classmethod
+    def validate_inputs(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() or len(value) > 8000 for value in values):
+            raise ValueError("each embedding input must contain 1–8000 characters")
+        return values
+
+
 class OllamaProvider:
     """Small provider boundary for a local Ollama-compatible runtime."""
 
@@ -129,6 +141,34 @@ class OllamaProvider:
                     "modified_at": item.get("modified_at") if isinstance(item.get("modified_at"), str) else None,
                 })
         return result
+
+    async def embed(self, request: EmbeddingRequest) -> dict:
+        catalog_model = next(
+            (item for item in get_model_catalog() if item.get("role") == "embeddings"),
+            None,
+        )
+        model = request.model or (catalog_model.get("ollama_tag") if catalog_model else None)
+        if not isinstance(model, str):
+            raise HTTPException(status_code=422, detail="No local embeddings model is configured")
+        installed = await self.list_models()
+        model = self.resolve_installed_name(model, installed)
+        payload = {"model": model, "input": request.input}
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=3.0), transport=self.transport) as client:
+                response = await client.post(f"{self.base_url}/api/embed", json=payload)
+                response.raise_for_status()
+                result = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(status_code=502, detail="Ollama embeddings request failed") from exc
+        vectors = result.get("embeddings") if isinstance(result, dict) else None
+        if not isinstance(vectors, list) or len(vectors) != len(request.input):
+            raise HTTPException(status_code=502, detail="Ollama returned invalid embedding vectors")
+        if any(not isinstance(vector, list) or not vector or any(not isinstance(v, (int, float)) for v in vector) for vector in vectors):
+            raise HTTPException(status_code=502, detail="Ollama returned invalid embedding vectors")
+        dimensions = len(vectors[0])
+        if any(len(vector) != dimensions for vector in vectors):
+            raise HTTPException(status_code=502, detail="Ollama returned inconsistent embedding dimensions")
+        return {"model": result.get("model", model), "embeddings": vectors, "dimensions": dimensions}
 
     async def chat(self, request: ChatRequest) -> dict:
         model = self.resolve_model(request)
@@ -232,6 +272,11 @@ provider = OllamaProvider()
 async def list_models(_: str = Depends(authenticated_user)) -> dict:
     models = await provider.list_models()
     return {"provider": "ollama", "available": True, "models": models}
+
+
+@router.post("/embeddings")
+async def embeddings(request: EmbeddingRequest, _: str = Depends(authenticated_user)) -> dict:
+    return await provider.embed(request)
 
 
 @router.post("/chat")
