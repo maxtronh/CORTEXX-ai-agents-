@@ -184,11 +184,162 @@ def _quality(records: list[dict[str, Any]], _: dict[str, Any]) -> dict[str, Any]
     }
 
 
-HANDLERS: dict[str, Callable[[list[dict[str, Any]], dict[str, Any]], dict[str, Any]]] = {
+
+
+def _sql_identifier(value: Any, dialect: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9_]", "_", str(value)).strip("_").lower()
+    if not name:
+        raise ValueError("SQL identifiers must contain at least one alphanumeric character")
+    if name[0].isdigit():
+        name = f"column_{name}"
+    if len(name) > 60:
+        name = name[:60]
+    quote = "`" if dialect == "mysql" else '"'
+    return f"{quote}{name}{quote}"
+
+
+def _infer_sql_type(values: list[Any], dialect: str) -> str:
+    present = [value for value in values if not _is_missing(value)]
+    if not present:
+        return "TEXT"
+    if all(isinstance(value, bool) for value in present):
+        return "BOOLEAN" if dialect != "sqlite" else "INTEGER"
+    if all(isinstance(value, int) and not isinstance(value, bool) for value in present):
+        return "BIGINT" if dialect != "sqlite" else "INTEGER"
+    if all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in present):
+        return "DOUBLE PRECISION" if dialect == "postgresql" else ("DOUBLE" if dialect == "mysql" else "REAL")
+    if all(isinstance(value, str) for value in present):
+        return "TEXT" if dialect != "mysql" else "LONGTEXT"
+    return "JSONB" if dialect == "postgresql" else ("JSON" if dialect == "mysql" else "TEXT")
+
+
+def _schema_sql(records: list[dict[str, Any]], parameters: dict[str, Any], dialect: str) -> dict[str, Any]:
+    frame = _frame(records)
+    table = _sql_identifier(parameters.get("table_name", "generated_data"), dialect)
+    source_columns = list(frame.columns)
+    normalized = _normalized_unique_columns(source_columns)
+    definitions = []
+    column_map = []
+    for index, (source, target) in enumerate(zip(source_columns, normalized)):
+        values = frame[source].tolist()
+        sql_type = _infer_sql_type(values, dialect)
+        definitions.append(f"  {_sql_identifier(target, dialect)} {sql_type}")
+        column_map.append({
+            "source_column": str(source),
+            "sql_column": target,
+            "sql_type": sql_type,
+            "nullable": any(_is_missing(value) for value in values),
+        })
+    statement = f"CREATE TABLE {table} (\n" + ",\n".join(definitions) + "\n);"
+    return {
+        "dialect": dialect,
+        "table_name": table.strip('"`'),
+        "sql": statement,
+        "columns": column_map,
+        "execution_performed": False,
+        "warning": "Review inferred types and constraints before running this DDL against a database.",
+    }
+
+
+def _schema_designer(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dict[str, Any]:
+    dialect = str(parameters.get("dialect", "sqlite")).lower()
+    if dialect not in {"sqlite", "postgresql", "mysql"}:
+        raise ValueError("dialect must be sqlite, postgresql, or mysql")
+    return _schema_sql(records, parameters, dialect)
+
+
+def _postgres_schema(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dict[str, Any]:
+    return _schema_sql(records, parameters, "postgresql")
+
+
+def _mysql_schema(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dict[str, Any]:
+    return _schema_sql(records, parameters, "mysql")
+
+
+def _visualization(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dict[str, Any]:
+    frame = _frame(records)
+    numeric = []
+    categorical = []
+    for column in frame.columns:
+        values = [value for value in frame[column].tolist() if not _is_missing(value)]
+        if values and all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in values):
+            numeric.append(str(column))
+        else:
+            categorical.append(str(column))
+    requested = str(parameters.get("chart_type", "auto")).lower()
+    if requested not in {"auto", "bar", "line", "scatter"}:
+        raise ValueError("chart_type must be auto, bar, line, or scatter")
+    chart_type = requested
+    if chart_type == "auto":
+        chart_type = "bar" if categorical and numeric else ("line" if numeric else "bar")
+    x_key = categorical[0] if categorical else str(frame.columns[0])
+    series = numeric[:5]
+    if not series:
+        raise ValueError("visualization requires at least one numeric column")
+    data = []
+    for _, row in frame.head(500).iterrows():
+        item = { "x": str(row.get(x_key)) }
+        for column in series:
+            value = row.get(column)
+            item[column] = _finite_float(value) if not _is_missing(value) else None
+        data.append(item)
+    return {
+        "chart_type": chart_type,
+        "x_key": "x",
+        "series": [{"data_key": key, "label": key} for key in series],
+        "data": data,
+        "row_limit": 500,
+        "truncated": len(frame) > 500,
+        "note": "Chart specification only; no image or dashboard has been rendered.",
+    }
+
+
+def _bi_report(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dict[str, Any]:
+    profile = _profile(records, {})
+    analytics = _analytics(records, {})
+    title = str(parameters.get("title", "Dataset Analysis")).strip()[:120] or "Dataset Analysis"
+    lines = [
+        f"# {title}",
+        "",
+        "## Dataset overview",
+        f"- Rows: {profile['rows']}",
+        f"- Columns: {profile['columns']}",
+        f"- Duplicate rows: {profile['duplicate_rows']}",
+        "",
+        "## Field profile",
+    ]
+    for field in profile["fields"]:
+        lines.append(
+            f"- **{field['name']}** — missing: {field['missing']}; unique: {field['unique']}"
+        )
+    lines.extend(["", "## Numeric summary"])
+    for name, stats in analytics["numeric_summary"].items():
+        lines.append(
+            f"- **{name}** — count: {stats['count']}; mean: {stats['mean']}; "
+            f"median: {stats['median']}; min: {stats['min']}; max: {stats['max']}"
+        )
+    lines.extend(["", "## Category frequencies"])
+    for name, counts in analytics["top_categories"].items():
+        top = ", ".join(f"{key}: {value}" for key, value in list(counts.items())[:5])
+        lines.append(f"- **{name}** — {top or 'No category values'}")
+    lines.extend(["", "> Generated from supplied records. Validate business interpretation before decisions."])
+    return {
+        "title": title,
+        "format": "markdown",
+        "content": "\n".join(lines),
+        "profile": profile,
+        "analytics": analytics,
+    }
+\n\nHANDLERS: dict[str, Callable[[list[dict[str, Any]], dict[str, Any]], dict[str, Any]]] = {
     "A04": _profile,
     "A05": _clean,
     "A12": _quality,
     "A13": _analytics,
+    "A06": _schema_designer,
+    "A08": _postgres_schema,
+    "A09": _mysql_schema,
+    "A14": _visualization,
+    "A15": _bi_report,
 }
 
 
