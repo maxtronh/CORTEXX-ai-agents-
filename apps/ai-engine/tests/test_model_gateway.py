@@ -174,7 +174,7 @@ async def test_stream_chat_resolves_implicit_latest_alias():
         assert payload["model"] == "qwen3:latest"
         return httpx.Response(
             200,
-            content='{"message":{"content":"ok"},"done":true,"model":"qwen3:latest"}\\n',
+            content='{"message":{"content":"ok"},"done":true,"model":"qwen3:latest"}\n',
         )
 
     provider = OllamaProvider()
