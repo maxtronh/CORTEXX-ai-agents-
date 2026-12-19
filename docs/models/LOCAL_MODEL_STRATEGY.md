@@ -9,11 +9,13 @@ TIMELORE uses local Ollama inference only. No Gemini API, paid inference endpoin
 | Role | Ollama tag | Approx. download | License | Use |
 |---|---|---:|---|---|
 | General | `qwen3:4b` | 2.5 GB | Apache-2.0 | Multilingual chat, planning, agent instructions |
-| Coding | `qwen2.5-coder:3b` | 1.9 GB | Apache-2.0 | Code generation and debugging |
+| Coding / tool use | `granite4:micro` | 2.1 GB | Apache-2.0 | Code-related tasks, fill-in-middle, instruction following and tool calling |
 | Embeddings | `nomic-embed-text` | 0.3 GB | Apache-2.0 | Local semantic retrieval |
-| OCR (optional) | `glm-ocr` | 2.7 GB | Verify upstream terms | Document and table OCR; not part of the default pull |
+| OCR (optional) | `glm-ocr` | 2.7 GB | MIT | Image and document OCR; the full layout pipeline also uses PP-DocLayoutV3 under Apache-2.0 |
 
-The Qwen and Nomic licenses are recorded from the published model cards/library entries. GLM-OCR is deliberately marked unverified in the registry; do not use it commercially until the upstream license is checked. Model license is separate from the Ollama runtime license.
+License metadata was checked against the official Hugging Face model cards/repository files. In particular, the official Qwen2.5-Coder-3B-Instruct repository contains the Qwen Research License Agreement, which limits use to non-commercial purposes unless a separate commercial license is obtained. It is therefore **not** in the default TIMELORE catalogue. Do not substitute it into a commercial distribution without obtaining the applicable license.
+
+The coding model in this first pool is Granite 4.0 Micro, a compact general instruction model whose published capabilities include code-related tasks and fill-in-middle completion. It is not being represented as a dedicated specialist coder. The evaluation suite must establish whether it is good enough for TIMELORE's coding tasks before it becomes the default.
 
 ## Download locally
 
@@ -23,12 +25,19 @@ From the repository root in PowerShell:
 ./scripts/pull-local-models.ps1
 ```
 
-Or pull an individual model from a local Ollama installation:
+To include the optional OCR model:
+
+```powershell
+./scripts/pull-local-models.ps1 -IncludeOcr
+```
+
+Or pull individual models from a local Ollama installation:
 
 ```powershell
 ollama pull qwen3:4b
-ollama pull qwen2.5-coder:3b
+ollama pull granite4:micro
 ollama pull nomic-embed-text
+ollama pull glm-ocr
 ```
 
 Weights persist in the Docker named volume `ollama_data`. Do not add model blobs to Git or Docker build contexts.
@@ -38,10 +47,10 @@ Weights persist in the Docker named volume `ollama_data`. Do not add model blobs
 After Ollama is running and models are pulled:
 
 ```powershell
-python apps/ai-engine/model_evaluation.py --models qwen3:4b,qwen2.5-coder:3b
+python apps/ai-engine/model_evaluation.py --models qwen3:4b,granite4:micro
 ```
 
-The harness checks a small fixed set of tasks, pass rate, response size and latency, and writes `model-evaluation-report.json`. Its keyword-based checks are only a smoke benchmark; they do not establish factual accuracy, safety, or production readiness. Extend the evaluation dataset with held-out TIMELORE tasks before choosing a production default.
+The report includes per-task smoke checks, latency and response size. The keyword-based starter benchmark is not a validated accuracy, safety or coding benchmark. Extend it with held-out TIMELORE tasks, syntax/unit-test checks, structured-output validation and human-reviewed samples before selecting production defaults.
 
 ## Hardware and deployment boundary
 
