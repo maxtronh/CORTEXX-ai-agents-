@@ -78,6 +78,12 @@ The Dockerfile applies Alembic migrations before starting Uvicorn. Deploy the AI
 - Set the same `DATABASE_URL` and `REDIS_URL` values as the AI engine.
 - Set a unique `WORKER_ID` if running more than one replica.
 
+### Redis without consuming the Northflank database-addon slot
+
+For a zero-budget prototype, use an external Upstash Redis database instead of a Northflank Redis addon, and reserve the Northflank database addon for PostgreSQL. Upstash currently lists a free Redis tier with 250 MB data, 500K commands/month, and 10 GB monthly bandwidth; its standard Redis protocol is supported over TCP/TLS. Use the TLS connection string in `REDIS_URL` (typically `rediss://default:<password>@<host>:<port>`) and keep it in an encrypted secret. Free-tier limits and inactivity policies apply; this is suitable for development, not an uptime-guaranteed production queue. See [Upstash Redis pricing](https://upstash.com/pricing/redis) and [billing limits](https://upstash.com/docs/redis/overall/billing).
+
+Do not paste a live Redis URL into GitHub, chat, or a public issue. If Redis is unavailable, the worker's PostgreSQL recovery poll can still discover due jobs, but normal Redis queue delivery and rate limiting will be degraded.
+
 ### Ollama
 
 - Image: `ollama/ollama:latest`
