@@ -144,3 +144,59 @@ def test_cleaner_can_disable_type_aware_deduplication():
     ))
     assert result.output["rows_after"] == 2
     assert result.output["records"] == [{"value": None}, {"value": None}]
+
+
+def test_schema_designer_generates_safe_sqlite_ddl_without_executing_it():
+    result = execute_agent_task(AgentTask(
+        agent_id="A06",
+        records=[{"Customer Name": "Ada", "total": 12, "active": True}],
+        parameters={"table_name": "sales-data", "dialect": "sqlite"},
+    ))
+    assert result.output["dialect"] == "sqlite"
+    assert 'CREATE TABLE "sales_data"' in result.output["sql"]
+    assert '"customer_name" TEXT' in result.output["sql"]
+    assert '"total" INTEGER' in result.output["sql"]
+    assert result.output["execution_performed"] is False
+
+
+def test_postgres_and_mysql_schema_agents_emit_dialect_specific_ddl():
+    records = [{"id": 1, "amount": 12.5, "name": "A"}]
+    postgres = execute_agent_task(AgentTask(agent_id="A08", records=records))
+    mysql = execute_agent_task(AgentTask(agent_id="A09", records=records))
+    assert postgres.output["dialect"] == "postgresql"
+    assert '"id" BIGINT' in postgres.output["sql"]
+    assert mysql.output["dialect"] == "mysql"
+    assert "`id` BIGINT" in mysql.output["sql"]
+
+
+def test_schema_designer_rejects_unknown_dialect():
+    with pytest.raises(ValueError, match="dialect"):
+        execute_agent_task(AgentTask(
+            agent_id="A06", records=[{"id": 1}], parameters={"dialect": "oracle"},
+        ))
+
+
+def test_visualization_agent_returns_bounded_chart_specification():
+    records = [{"month": "Jan", "revenue": 10}, {"month": "Feb", "revenue": 15}]
+    result = execute_agent_task(AgentTask(agent_id="A14", records=records))
+    assert result.output["chart_type"] == "bar"
+    assert result.output["x_key"] == "x"
+    assert result.output["series"] == [{"data_key": "revenue", "label": "revenue"}]
+    assert len(result.output["data"]) == 2
+
+
+def test_visualization_requires_numeric_series():
+    with pytest.raises(ValueError, match="numeric column"):
+        execute_agent_task(AgentTask(agent_id="A14", records=[{"name": "Ada"}]))
+
+
+def test_bi_report_builder_returns_markdown_and_embedded_metrics():
+    result = execute_agent_task(AgentTask(
+        agent_id="A15",
+        records=[{"region": "West", "revenue": 10}, {"region": "East", "revenue": 20}],
+        parameters={"title": "Quarterly Sales"},
+    ))
+    assert result.output["format"] == "markdown"
+    assert result.output["content"].startswith("# Quarterly Sales")
+    assert "Rows: 2" in result.output["content"]
+    assert result.output["analytics"]["numeric_summary"]["revenue"]["mean"] == 15

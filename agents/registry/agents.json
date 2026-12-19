@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "description": "20-agent capability registry; status reflects actual MVP implementation, not registration.",
+  "description": "20-agent capability registry; implemented means an independently executable runtime handler is covered by tests.",
   "agents": [
     {
       "id": "A01",
@@ -42,7 +42,7 @@
       "name": "Schema Designer",
       "domain": "database",
       "status": "implemented",
-      "execution_mode": "legacy-mvp"
+      "execution_mode": "independent-runtime"
     },
     {
       "id": "A07",
@@ -55,15 +55,15 @@
       "id": "A08",
       "name": "PostgreSQL Connector",
       "domain": "database",
-      "status": "planned",
-      "execution_mode": "not_available"
+      "status": "implemented",
+      "execution_mode": "independent-runtime"
     },
     {
       "id": "A09",
       "name": "MySQL Connector",
       "domain": "database",
-      "status": "planned",
-      "execution_mode": "not_available"
+      "status": "implemented",
+      "execution_mode": "independent-runtime"
     },
     {
       "id": "A10",
@@ -97,15 +97,15 @@
       "id": "A14",
       "name": "Visualization Analyst",
       "domain": "analytics",
-      "status": "planned",
-      "execution_mode": "not_available"
+      "status": "implemented",
+      "execution_mode": "independent-runtime"
     },
     {
       "id": "A15",
       "name": "BI Report Builder",
       "domain": "reporting",
-      "status": "planned",
-      "execution_mode": "not_available"
+      "status": "implemented",
+      "execution_mode": "independent-runtime"
     },
     {
       "id": "A16",
@@ -143,4 +143,4 @@
       "execution_mode": "legacy-mvp"
     }
   ]
-}
+}\n
