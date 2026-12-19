@@ -108,6 +108,14 @@ async def test_durable_job_api_requires_jwt_and_enforces_owner_scope(tmp_path, m
             assert "event: job.created" in streamed.text
             assert "event: job.cancelled" in streamed.text
             assert "event: job.terminal" in streamed.text
+
+            created_event_id = int(streamed.text.split("id: ", 1)[1].splitlines()[0])
+            resumed = await client.get(
+                f"/api/jobs/{job_id}/events",
+                headers={**owner_headers, "Last-Event-ID": str(created_event_id)},
+            )
+            assert "event: job.created" not in resumed.text
+            assert "event: job.cancelled" in resumed.text
     finally:
         app.dependency_overrides.pop(get_session, None)
         if previous_redis is None:
