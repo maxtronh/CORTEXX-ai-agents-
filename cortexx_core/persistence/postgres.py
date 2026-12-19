@@ -102,6 +102,20 @@ class Job(Base, TimestampMixin):
     dead_letter_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class JobEvent(Base):
+    __tablename__ = "job_events"
+    __table_args__ = (
+        Index("ix_job_events_job_id_id", "job_id", "id"),
+        Index("ix_job_events_owner_id_id", "owner_id", "id"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False)
+    owner_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class WorkbenchSession(Base, TimestampMixin):
     __tablename__ = "workbench_sessions"
     __table_args__ = (
@@ -209,6 +223,30 @@ class JobRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
+    def _record_event(self, job: Job, event_type: str, payload: dict[str, Any] | None = None) -> None:
+        self.session.add(JobEvent(
+            job_id=job.id,
+            owner_id=job.owner_id,
+            event_type=event_type,
+            payload=payload or {},
+        ))
+
+    async def list_events(
+        self, *, job_id: str, owner_id: str, after_id: int = 0, limit: int = 100,
+    ) -> list[JobEvent]:
+        bounded_limit = min(max(limit, 1), 500)
+        result = await self.session.execute(
+            select(JobEvent)
+            .where(
+                JobEvent.job_id == job_id,
+                JobEvent.owner_id == owner_id,
+                JobEvent.id > max(after_id, 0),
+            )
+            .order_by(JobEvent.id.asc())
+            .limit(bounded_limit)
+        )
+        return list(result.scalars().all())
+
     async def get_by_idempotency_key(self, *, project_id: str, key: str) -> Job | None:
         result = await self.session.execute(
             select(Job).where(Job.project_id == project_id, Job.idempotency_key == key)
@@ -243,6 +281,8 @@ class JobRepository:
                   payload=payload or {}, max_attempts=max_attempts)
         self.session.add(job)
         try:
+            await self.session.flush()
+            self._record_event(job, "job.created", {"job_type": job_type})
             await self.session.commit()
         except IntegrityError:
             # Concurrent duplicate submissions race on the unique idempotency constraint.
@@ -271,23 +311,37 @@ class JobRepository:
         now = utcnow()
         expired = (Job.status == "running") & (Job.lease_expires_at <= now)
         # Final-attempt leases must become terminal instead of remaining stuck.
-        await self.session.execute(
-            update(Job).where(expired, Job.cancel_requested_at.is_not(None)).values(
-                status="cancelled", completed_at=now, lease_owner=None,
-                lease_token=None, lease_expires_at=None, updated_at=now,
-            )
+        expired_cancelled = await self.session.execute(
+            select(Job).where(expired, Job.cancel_requested_at.is_not(None)).with_for_update(skip_locked=True)
         )
-        await self.session.execute(
-            update(Job).where(
+        for expired_job in expired_cancelled.scalars().all():
+            expired_job.status = "cancelled"
+            expired_job.completed_at = now
+            expired_job.lease_owner = None
+            expired_job.lease_token = None
+            expired_job.lease_expires_at = None
+            expired_job.updated_at = now
+            self._record_event(expired_job, "job.cancelled", {"reason": "lease_expired"})
+
+        expired_failed = await self.session.execute(
+            select(Job).where(
                 expired, Job.cancel_requested_at.is_(None),
                 Job.attempt_count >= Job.max_attempts,
-            ).values(
-                status="failed", error_code="LEASE_EXPIRED",
-                error_message="Worker lease expired after the final attempt",
-                completed_at=now, lease_owner=None, lease_token=None,
-                lease_expires_at=None, updated_at=now,
-            )
+            ).with_for_update(skip_locked=True)
         )
+        for expired_job in expired_failed.scalars().all():
+            expired_job.status = "failed"
+            expired_job.error_code = "LEASE_EXPIRED"
+            expired_job.error_message = "Worker lease expired after the final attempt"
+            expired_job.completed_at = now
+            expired_job.lease_owner = None
+            expired_job.lease_token = None
+            expired_job.lease_expires_at = None
+            expired_job.updated_at = now
+            self._record_event(expired_job, "job.failed", {
+                "reason": "lease_expired",
+                "error_code": "LEASE_EXPIRED",
+            })
         await self.session.commit()
         queued_ready = and_(
             Job.status == "queued",
@@ -315,6 +369,12 @@ class JobRepository:
             ).returning(Job.id)
         )
         claimed_id = claimed.scalar_one_or_none()
+        claimed_job = await self.session.get(Job, claimed_id) if claimed_id else None
+        if claimed_job is not None:
+            self._record_event(claimed_job, "job.started", {
+                "worker_id": worker_id,
+                "attempt": claimed_job.attempt_count,
+            })
         await self.session.commit()
         return await self.session.get(Job, claimed_id) if claimed_id else None
 
@@ -325,18 +385,25 @@ class JobRepository:
         if progress is not None and not 0 <= progress <= 100:
             raise ValueError("progress must be between 0 and 100")
         now = utcnow()
-        values: dict[str, Any] = {
-            "heartbeat_at": now, "lease_expires_at": now + timedelta(seconds=lease_seconds),
-            "updated_at": now,
-        }
-        if progress is not None:
-            values["progress"] = progress
         result = await self.session.execute(
-            update(Job).where(Job.id == job_id, Job.status == "running",
-                              Job.lease_token == lease_token, Job.lease_expires_at > now).values(**values)
+            select(Job).where(
+                Job.id == job_id,
+                Job.status == "running",
+                Job.lease_token == lease_token,
+                Job.lease_expires_at > now,
+            ).with_for_update()
         )
+        job = result.scalar_one_or_none()
+        if job is None:
+            return False
+        job.heartbeat_at = now
+        job.lease_expires_at = now + timedelta(seconds=lease_seconds)
+        job.updated_at = now
+        if progress is not None and job.progress != progress:
+            job.progress = progress
+            self._record_event(job, "job.progress", {"progress": progress})
         await self.session.commit()
-        return result.rowcount == 1
+        return True
 
     async def finish(self, *, job_id: str, lease_token: str,
                      result_payload: dict[str, Any]) -> str | None:
@@ -373,6 +440,9 @@ class JobRepository:
         job.lease_token = None
         job.lease_expires_at = None
         job.updated_at = now
+        self._record_event(job, "job.cancelled" if cancelled else "job.completed", {
+            "status": job.status,
+        })
         await self.session.commit()
         await self.session.refresh(job)
         return job.status
@@ -430,6 +500,15 @@ class JobRepository:
         job.next_attempt_at = now + timedelta(seconds=retry_delay_seconds) if retry else None
         if not retry:
             job.completed_at = now
+        event_type = "job.retry_scheduled" if retry else (
+            "job.cancelled" if job.cancel_requested_at is not None else "job.failed"
+        )
+        self._record_event(job, event_type, {
+            "status": job.status,
+            "attempt": job.attempt_count,
+            "error_code": job.error_code,
+            "next_attempt_at": job.next_attempt_at.isoformat() if job.next_attempt_at else None,
+        })
         await self.session.commit()
         return True
 
@@ -455,6 +534,10 @@ class JobRepository:
         elif job.status == "running":
             job.cancel_requested_at = now
         job.updated_at = now
+        if job.status == "cancelled":
+            self._record_event(job, "job.cancelled", {"status": job.status})
+        elif job.status == "running":
+            self._record_event(job, "job.cancel_requested", {"status": job.status})
         await self.session.commit()
         await self.session.refresh(job)
         return job

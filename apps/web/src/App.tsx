@@ -24,6 +24,13 @@ type Job = {
   max_attempts: number; progress: number; created_at: string; updated_at: string;
   started_at: string | null; completed_at: string | null;
 };
+type JobEvent = {
+  id: number;
+  job_id: string;
+  event_type: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
 type Notice = { kind: "error" | "success" | "info"; text: string };
 
 const apiBase = (import.meta.env.VITE_CONTROL_API_URL ?? "http://localhost:3000").replace(/\/$/, "");
@@ -82,6 +89,8 @@ export default function App() {
   const [taskRows, setTaskRows] = useState('[{"name":"Ada","score":92},{"name":"Linus","score":88},{"name":"Ada","score":92}]');
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selectedJob, setSelectedJob] = useState<string | null>(null);
+  const [jobEvents, setJobEvents] = useState<JobEvent[]>([]);
+  const [eventsError, setEventsError] = useState<string | null>(null);
   const [activeNav, setActiveNav] = useState<(typeof navItems)[number]["id"]>("workspace");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
@@ -202,6 +211,93 @@ export default function App() {
     const timer = window.setInterval(() => { void refreshJobs(); }, 4000);
     return () => window.clearInterval(timer);
   }, [token, jobs.map(job => job.id).join("|")]);
+
+  useEffect(() => {
+    if (!token || !selectedJob) {
+      setJobEvents([]);
+      setEventsError(null);
+      return;
+    }
+    const controller = new AbortController();
+    let lastEventId = 0;
+    let finished = false;
+    setJobEvents([]);
+    setEventsError(null);
+
+    const waitBeforeReconnect = () => new Promise(resolve => window.setTimeout(resolve, 1500));
+    const consumeBlock = (block: string) => {
+      let eventName = "message";
+      let eventId = "";
+      const dataLines: string[] = [];
+      for (const line of block.split(/\r?\n/)) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        else if (line.startsWith("id:")) eventId = line.slice(3).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+      }
+      if (eventName === "job.terminal") {
+        finished = true;
+        return;
+      }
+      if (!dataLines.length) return;
+      const event = JSON.parse(dataLines.join("\n")) as JobEvent;
+      const parsedId = Number(eventId || event.id);
+      if (Number.isSafeInteger(parsedId) && parsedId > 0) lastEventId = Math.max(lastEventId, parsedId);
+      if (typeof event.id !== "number" || typeof event.event_type !== "string") return;
+      setJobEvents(current => [
+        ...current.filter(item => item.id !== event.id),
+        event,
+      ].sort((left, right) => left.id - right.id).slice(-100));
+      if (["job.completed", "job.failed", "job.cancelled"].includes(eventName)) finished = true;
+    };
+
+    const connect = async () => {
+      while (!controller.signal.aborted && !finished) {
+        try {
+          const headers = new Headers({ Authorization: `Bearer ${token}` });
+          if (lastEventId > 0) headers.set("Last-Event-ID", String(lastEventId));
+          const response = await fetch(
+            `${apiBase}/api/jobs/${encodeURIComponent(selectedJob)}/events`,
+            { headers, signal: controller.signal },
+          );
+          if (!response.ok) {
+            const message = `Event stream failed (${response.status})`;
+            if ([401, 403, 404, 422].includes(response.status)) {
+              setEventsError(message);
+              finished = true;
+              break;
+            }
+            throw new Error(message);
+          }
+          setEventsError(null);
+          if (!response.body) throw new Error("Job event stream is unavailable.");
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          try {
+            while (!controller.signal.aborted && !finished) {
+              const next = await reader.read();
+              if (next.done) break;
+              buffer += decoder.decode(next.value, { stream: true });
+              const blocks = buffer.split("\n\n");
+              buffer = blocks.pop() ?? "";
+              for (const block of blocks) consumeBlock(block);
+            }
+            buffer += decoder.decode();
+            if (buffer.trim() && !finished) consumeBlock(buffer);
+          } finally {
+            reader.releaseLock();
+          }
+          if (!finished && !controller.signal.aborted) await waitBeforeReconnect();
+        } catch (error) {
+          if (controller.signal.aborted) break;
+          setEventsError(error instanceof Error ? error.message : "Job event stream disconnected.");
+          await waitBeforeReconnect();
+        }
+      }
+    };
+    void connect();
+    return () => controller.abort();
+  }, [token, selectedJob]);
 
   async function submitAuth(event: FormEvent) {
     event.preventDefault(); setAuthBusy(true); setNotice(null);
@@ -473,7 +569,7 @@ export default function App() {
       {activeNav === "runs" && <section className="view">
         <div className="view-heading"><div><div className="eyebrow">DURABLE EXECUTION</div><h1>Task <em>runs</em></h1><p>Refreshes job state from the authenticated job API every four seconds.</p></div></div>
         <div className="runs-layout"><section className="panel all-runs"><div className="panel-title"><div><span className="section-kicker">JOB HISTORY</span><h2>Tracked jobs</h2></div><span className="muted-count">{jobs.length} stored</span></div>{jobs.length ? jobs.map(job => <button className={selected?.id===job.id ? "run-row selected" : "run-row"} key={job.id} onClick={() => setSelectedJob(job.id)}><span className={`run-dot ${statusTone(job.status)}`}/><span className="run-info"><strong>Data quality · {job.id.slice(0,8)}</strong><small>{new Date(job.created_at).toLocaleString()}</small></span><Status status={job.status}/></button>) : <EmptyState icon={<Clock3/>} title="No jobs yet" body="Create a workspace and submit a data-quality task to start."/>}</section>
-          <section className="panel job-detail">{selected ? <><div className="panel-title"><div><span className="section-kicker">RUN INSPECTOR</span><h2>{selected.id.slice(0,13)}…</h2></div><Status status={selected.status}/></div><div className="job-progress"><div><span>PROGRESS</span><strong>{selected.progress}%</strong></div><div className="progress-track"><i style={{width:`${selected.progress}%`}}/></div></div><div className="detail-grid"><Detail label="JOB TYPE" value={selected.job_type}/><Detail label="ATTEMPT" value={`${selected.attempt_count} / ${selected.max_attempts}`}/><Detail label="CREATED" value={new Date(selected.created_at).toLocaleString()}/><Detail label="COMPLETED" value={selected.completed_at ? new Date(selected.completed_at).toLocaleString() : "—"}/></div>{selected.error_message && <div className="job-error"><CircleAlert size={15}/><span>{selected.error_code}: {selected.error_message}</span></div>}{selected.result && <div className="result-block"><div className="field-head"><strong>WORKER RESULT</strong><button className="text-button" onClick={() => navigator.clipboard.writeText(JSON.stringify(selected.result,null,2))}>Copy JSON</button></div><pre>{JSON.stringify(selected.result,null,2)}</pre></div>}{["queued","running"].includes(selected.status) && <button className="cancel-button" onClick={() => void cancelJob(selected)}><Square size={14}/> Request cancellation</button>}</> : <EmptyState icon={<FileCode2/>} title="Select a run" body="Choose a task from the history to inspect its status, output, or errors."/>}</section></div>
+          <section className="panel job-detail">{selected ? <><div className="panel-title"><div><span className="section-kicker">RUN INSPECTOR</span><h2>{selected.id.slice(0,13)}…</h2></div><Status status={selected.status}/></div><div className="job-progress"><div><span>PROGRESS</span><strong>{selected.progress}%</strong></div><div className="progress-track"><i style={{width:`${selected.progress}%`}}/></div></div><div className="detail-grid"><Detail label="JOB TYPE" value={selected.job_type}/><Detail label="ATTEMPT" value={`${selected.attempt_count} / ${selected.max_attempts}`}/><Detail label="CREATED" value={new Date(selected.created_at).toLocaleString()}/><Detail label="COMPLETED" value={selected.completed_at ? new Date(selected.completed_at).toLocaleString() : "—"}/></div><div className="job-event-panel"><div className="field-head"><strong>EXECUTION TIMELINE</strong><span>{jobEvents.length} events</span></div>{eventsError && <p className="job-event-error">{eventsError}</p>}{jobEvents.length ? <ol className="job-event-list">{jobEvents.map(event => <li key={event.id}><span className="job-event-dot"/><div><strong>{event.event_type.replaceAll(".", " ")}</strong><small>{new Date(event.created_at).toLocaleString()}</small></div></li>)}</ol> : <p className="job-event-empty">Waiting for persisted worker events…</p>}</div>{selected.error_message && <div className="job-error"><CircleAlert size={15}/><span>{selected.error_code}: {selected.error_message}</span></div>}{selected.result && <div className="result-block"><div className="field-head"><strong>WORKER RESULT</strong><button className="text-button" onClick={() => navigator.clipboard.writeText(JSON.stringify(selected.result,null,2))}>Copy JSON</button></div><pre>{JSON.stringify(selected.result,null,2)}</pre></div>}{["queued","running"].includes(selected.status) && <button className="cancel-button" onClick={() => void cancelJob(selected)}><Square size={14}/> Request cancellation</button>}</> : <EmptyState icon={<FileCode2/>} title="Select a run" body="Choose a task from the history to inspect its status, output, or errors."/>}</section></div>
       </section>}
       <footer className="main-footer"><span>TIMELORE AI SYSTEM <b>·</b> STREAMING AGENT WORKSPACE</span><span><TerminalSquare size={13}/> CONNECTED TO LIVE API</span></footer>
     </main>
