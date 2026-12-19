@@ -103,6 +103,12 @@ Do not paste a live Redis URL into GitHub, chat, or a public issue. If Redis is 
 - In the Ollama service terminal, pull the approved models with `ollama pull qwen3:4b`, `ollama pull granite4:micro`, and `ollama pull nomic-embed-text`. Pull optional OCR with `ollama pull glm-ocr` only when required.
 - CPU inference is possible but can be slow. GPU workloads are usage-billed and must not be enabled without checking the projected cost first.
 
+## Model inference cost gate
+
+The model weights in the local Ollama catalogue are open-source downloads, but running inference in a cloud environment still consumes CPU/GPU resources. Hugging Face Inference Providers does not include monthly credits for Free accounts; hosted inference requires purchased credits or an eligible paid plan. See [Hugging Face Inference Providers pricing](https://huggingface.co/docs/inference-providers/main/pricing).
+
+For a ₹0 deployment, keep the model runtime on the development machine with Ollama and use the cloud deployment for the frontend, API, database, and scheduled worker. The cloud AI engine will not be able to reach a developer machine's `localhost`; model chat is therefore not available from the hosted frontend until a reachable model endpoint is configured. Do not provision a GPU or enable paid inference without a separate cost decision.
+
 ## Secrets and data safety
 
 - Store secrets in Northflank secret groups; never commit credentials to Git.
