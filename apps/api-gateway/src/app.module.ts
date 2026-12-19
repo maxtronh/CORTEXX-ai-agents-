@@ -5,8 +5,9 @@ import { JobsController } from "./jobs.controller";
 import { AuthController } from "./auth.controller";
 import { ModelsController } from "./models.controller";
 import { WorkbenchController } from "./workbench.controller";
+import { ArtifactsController } from "./artifacts.controller";
 
 @Module({
-  controllers: [HealthController, RegistryController, JobsController, AuthController, ModelsController, WorkbenchController],
+  controllers: [HealthController, RegistryController, JobsController, AuthController, ModelsController, WorkbenchController, ArtifactsController],
 })
 export class AppModule {}
