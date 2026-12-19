@@ -77,7 +77,7 @@ The worker supports both continuous mode (`python worker.py`) and a bounded sing
 - Build context: repository root `/`
 - Dockerfile: `/apps/ai-engine/Dockerfile`
 - Command override: `python worker.py --once`
-- Schedule: `* * * * *` (every minute)
+- Schedule: `*/15 * * * *` (every 15 minutes for the Neon Free scale-to-zero prototype)
 - Concurrency policy: `forbid` (do not start another run while one is active)
 - Time limit: start with 900 seconds; increase if the longest supported workflow requires more time.
 - Retry limit: 1; durable job leases and retry state remain in PostgreSQL.
@@ -85,7 +85,7 @@ The worker supports both continuous mode (`python worker.py`) and a bounded sing
 - Set the same `DATABASE_URL` and `REDIS_URL` values as the AI engine.
 - Set a unique `WORKER_ID` for the scheduled runner if needed.
 
-Each scheduled invocation processes at most one job and exits. This gives up immediate continuous queue consumption in exchange for a bounded job resource; new work may wait up to one schedule interval. For production throughput, use a continuous worker service instead. Northflank documents cron schedules, concurrency policies, and job time limits in [Run an image once or on a schedule](https://northflank.com/docs/v1/application/run/run-an-image-once-or-on-a-schedule).
+Each scheduled invocation processes at most one job and exits. This gives up immediate continuous queue consumption in exchange for a bounded job resource; new work may wait up to 15 minutes. The 15-minute cadence also reduces wake-ups against Neon Free, which suspends compute after five minutes idle and includes 100 CU-hours/project/month. Actual usage depends on job duration and interactive traffic, so monitor the Neon usage dashboard. For lower-latency processing or sustained workloads, use a continuous worker and budget for an always-available database instead. Northflank documents cron schedules, concurrency policies, and job time limits in [Run an image once or on a schedule](https://northflank.com/docs/v1/application/run/run-an-image-once-or-on-a-schedule).
 
 
 ### Redis without consuming the Northflank database-addon slot
