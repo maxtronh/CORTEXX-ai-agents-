@@ -8,16 +8,19 @@ import json
 import mimetypes
 import os
 import re
+import tempfile
 from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from cortexx_core.api_auth import authenticated_user
 from cortexx_core.job_api import get_session
+from cortexx_core.artifact_storage import get_artifact_storage
 from cortexx_core.persistence.postgres import Artifact, ProjectRepository, utcnow
 
 router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
@@ -54,14 +57,6 @@ def _safe_filename(name: str) -> str:
     leaf = Path(name.replace("\\", "/")).name
     cleaned = re.sub(r"[^A-Za-z0-9._ -]", "_", leaf).strip(" .")
     return cleaned[:240] or "upload"
-
-
-def _artifact_path(storage_key: str) -> Path:
-    # Storage keys are server-generated UUIDs, never user-provided paths.
-    candidate = (STORAGE_ROOT / storage_key).resolve()
-    if candidate.parent != STORAGE_ROOT:
-        raise ValueError("Invalid artifact storage key")
-    return candidate
 
 
 async def _extract(path: Path, extension: str) -> str:
@@ -128,12 +123,14 @@ async def upload_artifact(
 
     artifact_id = str(uuid4())
     storage_key = artifact_id
-    path = _artifact_path(storage_key)
     digest = hashlib.sha256()
     size = 0
+    staged = tempfile.NamedTemporaryFile(prefix="timelore-upload-", suffix=".tmp", delete=False)
+    staged_path = Path(staged.name)
+    stored = False
+    media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     try:
-        await asyncio.to_thread(STORAGE_ROOT.mkdir, parents=True, exist_ok=True)
-        with path.open("xb") as destination:
+        with staged:
             while True:
                 chunk = await file.read(1024 * 1024)
                 if not chunk:
@@ -142,16 +139,23 @@ async def upload_artifact(
                 if size > MAX_UPLOAD_BYTES:
                     raise HTTPException(status_code=413, detail="File exceeds upload size limit")
                 digest.update(chunk)
-                await asyncio.to_thread(destination.write, chunk)
+                await asyncio.to_thread(staged.write, chunk)
         if size == 0:
             raise HTTPException(status_code=422, detail="Empty files are not accepted")
-
+        try:
+            storage = get_artifact_storage(STORAGE_ROOT)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=503, detail="Artifact storage is not configured") from exc
+        await storage.put_file(
+            storage_key, staged_path, content_type=media_type, sha256=digest.hexdigest(),
+        )
+        stored = True
         artifact = Artifact(
             id=artifact_id,
             project_id=project_id,
             owner_id=owner_id,
             filename=filename,
-            media_type=mimetypes.guess_type(filename)[0] or "application/octet-stream",
+            media_type=media_type,
             size_bytes=size,
             sha256=digest.hexdigest(),
             storage_key=storage_key,
@@ -161,9 +165,14 @@ async def upload_artifact(
         await session.refresh(artifact)
         return artifact
     except Exception:
-        await asyncio.to_thread(path.unlink, missing_ok=True)
+        if stored:
+            try:
+                await get_artifact_storage(STORAGE_ROOT).delete(storage_key)
+            except Exception:
+                pass
         raise
     finally:
+        await asyncio.to_thread(staged_path.unlink, missing_ok=True)
         await file.close()
 
 
@@ -207,10 +216,22 @@ async def download_artifact(
     session=Depends(get_session),
 ):
     artifact = await _owned_artifact(artifact_id, owner_id, session)
-    path = _artifact_path(artifact.storage_key)
-    if not path.is_file():
+    try:
+        materialized = await get_artifact_storage(STORAGE_ROOT).materialize(artifact.storage_key)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Artifact storage is temporarily unavailable") from exc
+    if materialized is None:
         raise HTTPException(status_code=410, detail="Artifact content is no longer available")
-    return FileResponse(path, media_type=artifact.media_type, filename=artifact.filename)
+    background = (
+        BackgroundTask(materialized.path.unlink, missing_ok=True)
+        if materialized.cleanup_after_use else None
+    )
+    return FileResponse(
+        materialized.path,
+        media_type=artifact.media_type,
+        filename=artifact.filename,
+        background=background,
+    )
 
 
 @router.get("/{artifact_id}/extract", response_model=ExtractionResponse)
@@ -220,16 +241,22 @@ async def extract_artifact(
     session=Depends(get_session),
 ):
     artifact = await _owned_artifact(artifact_id, owner_id, session)
-    path = _artifact_path(artifact.storage_key)
-    if not path.is_file():
+    try:
+        materialized = await get_artifact_storage(STORAGE_ROOT).materialize(artifact.storage_key)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Artifact storage is temporarily unavailable") from exc
+    if materialized is None:
         raise HTTPException(status_code=410, detail="Artifact content is no longer available")
     extension = Path(artifact.filename).suffix.lower()
     try:
-        content = await _extract(path, extension)
+        content = await _extract(materialized.path, extension)
     except (ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=422, detail="File content could not be parsed") from exc
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"Extraction failed: {type(exc).__name__}") from exc
+    finally:
+        if materialized.cleanup_after_use:
+            await asyncio.to_thread(materialized.path.unlink, missing_ok=True)
     truncated = len(content) > MAX_EXTRACT_CHARS
     return ExtractionResponse(
         artifact_id=artifact.id, filename=artifact.filename, format=extension.lstrip("."),
@@ -244,7 +271,9 @@ async def delete_artifact(
     session=Depends(get_session),
 ):
     artifact = await _owned_artifact(artifact_id, owner_id, session)
-    path = _artifact_path(artifact.storage_key)
+    try:
+        await get_artifact_storage(STORAGE_ROOT).delete(artifact.storage_key)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Artifact storage cleanup is temporarily unavailable") from exc
     await session.delete(artifact)
     await session.commit()
-    await asyncio.to_thread(path.unlink, missing_ok=True)
