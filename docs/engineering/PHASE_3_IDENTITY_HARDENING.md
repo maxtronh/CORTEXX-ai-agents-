@@ -3,7 +3,7 @@
 **Implementation branch:** `feat/durable-job-event-streams`  
 **Dependency:** Consolidated engineering PR #40  
 **Scope:** Identity security audit trail and live administrator privilege revalidation.  
-**Status:** Implementation added; CI and review verification pending.
+**Status:** Implementation and automated CI verified. GitHub Actions run #563 passed all four required jobs on the current implementation head; manual review remains pending.
 
 ## 1. Existing controls preserved
 
