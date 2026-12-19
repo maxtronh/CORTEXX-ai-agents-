@@ -92,7 +92,7 @@ async def submit_job(
 ):
     if len(json.dumps(body.payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > 7 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Job payload exceeds 7 MiB")
-    if body.job_type != "data_quality":
+    if body.job_type not in {"data_quality", "multi_agent"}:
         raise HTTPException(status_code=422, detail="Unsupported job_type")
     try:
         job = await JobRepository(session).create(
