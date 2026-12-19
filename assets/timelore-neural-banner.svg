@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-labelledby="title desc">
+  <title id="title">TIMELORE AI — The Autonomous Intelligence Ecosystem</title>
+  <desc id="desc">A holographic neural network with cyan and teal nodes on a deep midnight background.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#061521"/><stop offset=".55" stop-color="#071f2b"/><stop offset="1" stop-color="#07111f"/></linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#45f5e5" stop-opacity=".85"/><stop offset="1" stop-color="#38a8ff" stop-opacity=".15"/></linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#a8fff4"/><stop offset=".52" stop-color="#48e9dc"/><stop offset="1" stop-color="#75c9ff"/></linearGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#18d9ce" stop-opacity=".24"/><stop offset="1" stop-color="#18d9ce" stop-opacity="0"/></radialGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="22"/></filter>
+    <filter id="shine"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <rect width="1280" height="420" rx="26" fill="url(#bg)"/>
+  <circle cx="980" cy="190" r="250" fill="url(#glow)"/>
+  <circle cx="180" cy="390" r="180" fill="#087b89" opacity=".12" filter="url(#blur)"/>
+  <g stroke="url(#line)" stroke-width="1.5" fill="none" opacity=".9">
+    <path d="M790 72 910 118 1010 66 1122 120 1192 74M790 72 820 188 910 118 954 240 1010 66M910 118 1060 202 1122 120 1192 244M820 188 954 240 1060 202 1144 326 1192 244M954 240 1010 350 1144 326M1060 202 1104 28M1122 120 1240 164"/>
+    <path d="M850 310 954 240 1010 350 1190 370M790 72 760 270 850 310 954 240"/>
+  </g>
+  <g fill="#73fff0" filter="url(#shine)">
+    <circle cx="790" cy="72" r="4"/><circle cx="910" cy="118" r="5"/><circle cx="1010" cy="66" r="4"/><circle cx="1122" cy="120" r="5"/><circle cx="1192" cy="74" r="3"/><circle cx="820" cy="188" r="4"/><circle cx="954" cy="240" r="6"/><circle cx="1060" cy="202" r="4"/><circle cx="1192" cy="244" r="5"/><circle cx="1010" cy="350" r="4"/><circle cx="1144" cy="326" r="5"/><circle cx="850" cy="310" r="3"/><circle cx="1104" cy="28" r="3"/><circle cx="1240" cy="164" r="3"/>
+  </g>
+  <g font-family="Inter,Segoe UI,Arial,sans-serif">
+    <text x="78" y="145" fill="#8beee6" font-size="16" font-weight="700" letter-spacing="5">THE AUTONOMOUS INTELLIGENCE ECOSYSTEM</text>
+    <text x="72" y="235" fill="url(#word)" font-size="76" font-weight="800" letter-spacing="1">TIMELORE</text>
+    <text x="78" y="282" fill="#e2f7f8" font-size="24" font-weight="600" letter-spacing="8">A I</text>
+    <rect x="78" y="315" width="72" height="3" rx="2" fill="#4ce8dd"/>
+    <text x="78" y="352" fill="#a8c9d2" font-size="17" letter-spacing="2">BUILD · REASON · REMEMBER · EVOLVE</text>
+  </g>
+  <rect x="1" y="1" width="1278" height="418" rx="25" fill="none" stroke="#4bded6" stroke-opacity=".2"/>
+</svg>
