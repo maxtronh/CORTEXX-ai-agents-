@@ -55,6 +55,12 @@ async def test_worker_executes_data_quality_job_and_acknowledges_stream_message(
             assert stored.status == "completed"
             assert stored.progress == 100
             assert stored.result["workflow"] == "data_quality_v1"
+            events = await JobRepository(session).list_events(
+                job_id=job_id, owner_id="worker-test", after_id=0,
+            )
+            assert [event.event_type for event in events] == [
+                "job.created", "job.started", "job.completed",
+            ]
         assert queue.acked == ["0-1"]
         assert queue.dead_letters == []
     finally:
