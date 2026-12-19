@@ -259,7 +259,16 @@ export default function App() {
             `${apiBase}/api/jobs/${encodeURIComponent(selectedJob)}/events`,
             { headers, signal: controller.signal },
           );
-          if (!response.ok) throw new Error(`Event stream failed (${response.status})`);
+          if (!response.ok) {
+            const message = `Event stream failed (${response.status})`;
+            if ([401, 403, 404, 422].includes(response.status)) {
+              setEventsError(message);
+              finished = true;
+              break;
+            }
+            throw new Error(message);
+          }
+          setEventsError(null);
           if (!response.body) throw new Error("Job event stream is unavailable.");
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
