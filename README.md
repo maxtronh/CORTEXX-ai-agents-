@@ -13,6 +13,14 @@ A modular data-operations and multi-agent workspace. The system is built around 
 - Storage: PostgreSQL (operational source of truth), MongoDB (document/context records), Redis (cache/queue)
 - Local infrastructure: Docker Compose
 
+## Engineering status and roadmap
+
+TIMELORE is under active phased development. Implemented source code, automated tests, and production readiness are tracked separately; a component or registry entry alone does not mean a production capability is complete.
+
+- [Phase 0 repository and engineering audit](docs/engineering/PHASE_0_REPOSITORY_AUDIT.md)
+- [Evidence-based implementation milestones](docs/implementation/remaining-milestones.md)
+- [Stack migration architecture and phase gates](docs/architecture/STACK_MIGRATION.md)
+
 ## Model-provider policy
 
 TIMELORE does not depend on Gemini API or paid hosted inference APIs. Ollama is the local inference boundary. Model weights are pulled into a local Ollama data volume and are never committed to Git. The initial catalogue includes Qwen3 4B, Granite 4.0 Micro, Nomic Embed Text v1.5 and optional GLM-OCR. Qwen2.5-Coder 3B is excluded from the default commercial-oriented model pool because its official repository carries a non-commercial research license unless a separate commercial license is obtained.
@@ -20,6 +28,7 @@ TIMELORE does not depend on Gemini API or paid hosted inference APIs. Ollama is 
 See [Local Model Strategy](docs/models/LOCAL_MODEL_STRATEGY.md).
 
 ## Run legacy MVP
+
 Python 3.11+:
 ```bash
 python -m venv .venv
@@ -31,6 +40,7 @@ uvicorn app:app --reload
 Open http://127.0.0.1:8000.
 
 ## Run local infrastructure
+
 Set a strong JWT secret before starting the stack. In PowerShell:
 ```powershell
 $env:CORTEXX_JWT_SECRET = (python -c "import secrets; print(secrets.token_urlsafe(48))")
