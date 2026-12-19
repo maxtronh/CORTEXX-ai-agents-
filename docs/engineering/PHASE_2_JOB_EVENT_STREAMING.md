@@ -3,7 +3,7 @@
 **Implementation branch:** `feat/durable-job-event-streams`  
 **Dependency:** Phase 0 audit PR #39, stacked on deployment PR #38  
 **Scope:** Persist job lifecycle events and stream them to authenticated workbench clients.  
-**Status:** Implementation in progress; completion depends on CI and review evidence.
+**Status:** Implementation complete; GitHub Actions passed all four required jobs on the current implementation head. Manual review and merge remain pending.
 
 ## 1. Objective
 
