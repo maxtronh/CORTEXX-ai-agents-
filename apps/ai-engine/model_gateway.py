@@ -94,6 +94,20 @@ class OllamaProvider:
             for message in request.messages
         ]
 
+    @staticmethod
+    def resolve_installed_name(model: str, installed_models: list[dict]) -> str:
+        """Resolve Ollama's implicit :latest alias without accepting an uninstalled model."""
+        names = {
+            item["name"] for item in installed_models
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
+        }
+        if model in names:
+            return model
+        latest_alias = f"{model}:latest" if ":" not in model else model
+        if latest_alias in names:
+            return latest_alias
+        raise HTTPException(status_code=422, detail="Selected model is not installed in Ollama")
+
     async def list_models(self) -> list[dict]:
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=2.0), transport=self.transport) as client:
@@ -119,8 +133,7 @@ class OllamaProvider:
     async def chat(self, request: ChatRequest) -> dict:
         model = self.resolve_model(request)
         models = await self.list_models()
-        if model not in {item["name"] for item in models}:
-            raise HTTPException(status_code=422, detail="Selected model is not installed in Ollama")
+        model = self.resolve_installed_name(model, models)
         payload = {
             "model": model,
             "messages": self._messages_payload(request),
