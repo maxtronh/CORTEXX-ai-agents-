@@ -229,7 +229,7 @@ export default function App() {
       let eventName = "message";
       let eventId = "";
       const dataLines: string[] = [];
-      for (const line of block.split(/\\r?\\n/)) {
+      for (const line of block.split(/\r?\n/)) {
         if (line.startsWith("event:")) eventName = line.slice(6).trim();
         else if (line.startsWith("id:")) eventId = line.slice(3).trim();
         else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
@@ -239,7 +239,7 @@ export default function App() {
         return;
       }
       if (!dataLines.length) return;
-      const event = JSON.parse(dataLines.join("\\n")) as JobEvent;
+      const event = JSON.parse(dataLines.join("\n")) as JobEvent;
       const parsedId = Number(eventId || event.id);
       if (Number.isSafeInteger(parsedId) && parsedId > 0) lastEventId = Math.max(lastEventId, parsedId);
       if (typeof event.id !== "number" || typeof event.event_type !== "string") return;
@@ -269,7 +269,7 @@ export default function App() {
               const next = await reader.read();
               if (next.done) break;
               buffer += decoder.decode(next.value, { stream: true });
-              const blocks = buffer.split("\\n\\n");
+              const blocks = buffer.split("\n\n");
               buffer = blocks.pop() ?? "";
               for (const block of blocks) consumeBlock(block);
             }
