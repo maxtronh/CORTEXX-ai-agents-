@@ -330,7 +330,9 @@ def _bi_report(records: list[dict[str, Any]], parameters: dict[str, Any]) -> dic
         "profile": profile,
         "analytics": analytics,
     }
-\n\nHANDLERS: dict[str, Callable[[list[dict[str, Any]], dict[str, Any]], dict[str, Any]]] = {
+
+
+HANDLERS: dict[str, Callable[[list[dict[str, Any]], dict[str, Any]], dict[str, Any]]] = {
     "A04": _profile,
     "A05": _clean,
     "A12": _quality,
