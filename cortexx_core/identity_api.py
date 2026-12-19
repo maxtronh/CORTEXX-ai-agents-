@@ -173,7 +173,7 @@ async def login(body: Credentials, session=Depends(get_session)):
     result = await session.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active or not await run_in_threadpool(_verify_password, body.password, user.password_hash):
-        actor_id = user.id if user is not None else "anonymous:" + hashlib.sha256(email.encode("utf-8")).hexdigest()[:32]
+        actor_id = user.id if user is not None else "anonymous:" + hmac.new(_secret().encode("utf-8"), email.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
         _audit_identity(
             session, actor_id=actor_id, event_type="identity.login_failed",
             resource_id=user.id if user is not None else None,
