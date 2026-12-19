@@ -73,6 +73,23 @@ async def test_durable_job_api_requires_jwt_and_enforces_owner_scope(tmp_path, m
             assert len(fake_redis.messages) == 2
             assert all(message[1]["job_id"] == first.json()["id"] for message in fake_redis.messages)
 
+            multi_agent = await client.post(
+                f"/api/projects/{project_id}/jobs",
+                headers={**owner_headers, "Idempotency-Key": "multi-agent-request"},
+                json={
+                    "job_type": "multi_agent",
+                    "payload": {
+                        "records": [{"region": "North", "revenue": 42}],
+                        "dialect": "postgresql",
+                        "table_name": "sales",
+                    },
+                },
+            )
+            assert multi_agent.status_code == 202
+            assert multi_agent.json()["job_type"] == "multi_agent"
+            assert len(fake_redis.messages) == 3
+            assert fake_redis.messages[-1][1]["job_type"] == "multi_agent"
+
             job_id = first.json()["id"]
             forbidden = await client.get(f"/api/jobs/{job_id}", headers=other_headers)
             assert forbidden.status_code == 404
