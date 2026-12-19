@@ -311,23 +311,37 @@ class JobRepository:
         now = utcnow()
         expired = (Job.status == "running") & (Job.lease_expires_at <= now)
         # Final-attempt leases must become terminal instead of remaining stuck.
-        await self.session.execute(
-            update(Job).where(expired, Job.cancel_requested_at.is_not(None)).values(
-                status="cancelled", completed_at=now, lease_owner=None,
-                lease_token=None, lease_expires_at=None, updated_at=now,
-            )
+        expired_cancelled = await self.session.execute(
+            select(Job).where(expired, Job.cancel_requested_at.is_not(None)).with_for_update(skip_locked=True)
         )
-        await self.session.execute(
-            update(Job).where(
+        for expired_job in expired_cancelled.scalars().all():
+            expired_job.status = "cancelled"
+            expired_job.completed_at = now
+            expired_job.lease_owner = None
+            expired_job.lease_token = None
+            expired_job.lease_expires_at = None
+            expired_job.updated_at = now
+            self._record_event(expired_job, "job.cancelled", {"reason": "lease_expired"})
+
+        expired_failed = await self.session.execute(
+            select(Job).where(
                 expired, Job.cancel_requested_at.is_(None),
                 Job.attempt_count >= Job.max_attempts,
-            ).values(
-                status="failed", error_code="LEASE_EXPIRED",
-                error_message="Worker lease expired after the final attempt",
-                completed_at=now, lease_owner=None, lease_token=None,
-                lease_expires_at=None, updated_at=now,
-            )
+            ).with_for_update(skip_locked=True)
         )
+        for expired_job in expired_failed.scalars().all():
+            expired_job.status = "failed"
+            expired_job.error_code = "LEASE_EXPIRED"
+            expired_job.error_message = "Worker lease expired after the final attempt"
+            expired_job.completed_at = now
+            expired_job.lease_owner = None
+            expired_job.lease_token = None
+            expired_job.lease_expires_at = None
+            expired_job.updated_at = now
+            self._record_event(expired_job, "job.failed", {
+                "reason": "lease_expired",
+                "error_code": "LEASE_EXPIRED",
+            })
         await self.session.commit()
         queued_ready = and_(
             Job.status == "queued",
@@ -371,18 +385,25 @@ class JobRepository:
         if progress is not None and not 0 <= progress <= 100:
             raise ValueError("progress must be between 0 and 100")
         now = utcnow()
-        values: dict[str, Any] = {
-            "heartbeat_at": now, "lease_expires_at": now + timedelta(seconds=lease_seconds),
-            "updated_at": now,
-        }
-        if progress is not None:
-            values["progress"] = progress
         result = await self.session.execute(
-            update(Job).where(Job.id == job_id, Job.status == "running",
-                              Job.lease_token == lease_token, Job.lease_expires_at > now).values(**values)
+            select(Job).where(
+                Job.id == job_id,
+                Job.status == "running",
+                Job.lease_token == lease_token,
+                Job.lease_expires_at > now,
+            ).with_for_update()
         )
+        job = result.scalar_one_or_none()
+        if job is None:
+            return False
+        job.heartbeat_at = now
+        job.lease_expires_at = now + timedelta(seconds=lease_seconds)
+        job.updated_at = now
+        if progress is not None and job.progress != progress:
+            job.progress = progress
+            self._record_event(job, "job.progress", {"progress": progress})
         await self.session.commit()
-        return result.rowcount == 1
+        return True
 
     async def finish(self, *, job_id: str, lease_token: str,
                      result_payload: dict[str, Any]) -> str | None:
