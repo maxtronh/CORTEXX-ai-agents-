@@ -37,7 +37,7 @@ This register replaces the earlier stale status list. A capability is only marke
 - frontend Docker build-time `VITE_CONTROL_API_URL`;
 - root `.dockerignore` and Northflank deployment documentation.
 
-The observed GitHub Actions run for PR head `3fb8268` passed all four jobs: Python checks, frontend build, gateway build and Compose validation. This is CI evidence for that PR head, not a claim that the PR has merged or deployed. Manual review remains required.
+The original GitHub Actions run for PR head `3fb8268` passed all four jobs. A follow-up Dockerfile fix at `9836378` added the worker's missing `multi_agent_workflows.py` module and a build-time `import worker` smoke check; its updated run also passed all four jobs: Python checks (including PostgreSQL/SQLite migrations and pytest), frontend build, gateway build and Compose image validation. This is CI evidence for the PR head, not a claim that the PR has merged or deployed. Manual review remains required.
 
 ## Remaining production milestones
 
